@@ -19,7 +19,7 @@ add_library(bsp STATIC
     board/bsp/bsp_gt911.c board/bsp/bsp_i2c.c board/bsp/bsp_qmi8658.c)
 target_include_directories(bsp PUBLIC board/bsp)
 pico_generate_pio_header(bsp ${CMAKE_CURRENT_LIST_DIR}/board/bsp/pio_rgb.pio)
-target_compile_options(bsp PRIVATE -w) # vendor code, unmodified
+target_compile_options(bsp PRIVATE -w) # vendor code (local changes: board/README.md)
 target_link_libraries(bsp PUBLIC pico_stdlib hardware_spi hardware_i2c hardware_pwm hardware_dma
                       hardware_pio hardware_irq)
 

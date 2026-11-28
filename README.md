@@ -39,7 +39,9 @@ Panel, tak jak prawdziwy, nie wysyła zdarzeń przycisków — zgłasza tylko zm
 (naciśnięty / puszczony), a zdarzenia (`OnSwitchOn`, `OnSwitchOff`, `OnChange`, `OnClick`,
 `OnShortPress`, `OnLongPress`, `OnHold`) wylicza z nich CLU. Tryb przycisku (`Mode`) stosuje panel:
 bistabilny przełącza `Value` przy każdym naciśnięciu, zablokowany nic nie zgłasza. Palec, który
-przesuwa stronę, puszcza swoje naciśnięcie — dla CLU to zwykłe puszczenie.
+przesuwa stronę, puszcza swoje naciśnięcie — dla CLU to zwykłe puszczenie. Każde naciśnięcie daje
+krótki klik buzzera (2700 Hz, 30 ms), wyłączany przez `BuzzerValue`. Włączony przycisk bistabilny
+świeci zieloną diodą, jeśli CLU nie ustawiło jej koloru (prawdziwe CLU nie wysyła wtedy LED_CMD).
 
 Struktura:
 
@@ -61,13 +63,15 @@ Działa:
 | CLU → panel | Odpowiedź panelu |
 |---|---|
 | RESET (rozgłoszenie) | porzuca swój adres |
+| RESET (unicast) | porzuca swój adres, bez ACK |
 | SEEK | ACK, jeśli bez adresu |
 | DISCOVER `0x08` (rozgłoszenie) | jeśli bez adresu: `AA 00 08 SN(LE) 03 03 04 XOR` po 20–520 albo 625–875 ms (szczelina z SN i numeru próby), gdy magistrala jest wolna; rezygnuje, gdy CLU wcześniej nada ramkę |
 | ADDR_ASSIGN(własny SN, a) | przyjmuje adres a, ACK |
 | STATUS_POLL | po zmianie `Value` przycisku, zmianie temperatury (o 0,1 °C, nie częściej niż raz na Sensitivity czujnika — ramka `0x16`, domyślnie 1000 ms; prawdziwy panel tak samo próbkuje co Sensitivity) i po nadaniu adresu: ramka stanu `AA 00 0E CH CH VV VV TT TT 00…00 XOR` (13 B danych: maska zmienionych przycisków LE, `Value` przycisków LE, temperatura LE w 0,1 °C, światło = 0, bajt 10 = gest); jedna zmiana przycisku na zapytanie, więc krótkie dotknięcie dociera jako 1, potem 0; po geście ramka z jego flagą (`02` w górę, `04` w dół, `08` w lewo, `10` w prawo — zdarzenia PANEL OnGesture*, sprawdzone na prawdziwym CLU); inaczej samo ACK |
 | VERSION_QUERY | brak odpowiedzi (jak prawdziwy panel) |
 | LED_CMD `0x18 mask_lo mask_hi cmd` | zielona / czerwona / wył., ShowOK / ShowError migają 2 s |
-| TFBUS_CMD `0x31`: `0x0a` PRINT_TEXT, `0x19` DRAW, `0x0f` BEEP | rysowanie do bufora OLED i wyświetlanie, buzzer |
+| TFBUS_CMD `0x31`: `0x0a` PRINT_TEXT, `0x04` ClearScreen, `0x19` DRAW / `0x09` DisplayContent, `0x0f` BEEP | rysowanie do bufora OLED (ClearScreen czyści go, a wyświetlony rysunek także), wyświetlanie, buzzer |
+| TFBUS_CMD `0x31 0x00` SwitchOnDisplay | budzi ekran (zob. [Konfiguracja](#konfiguracja)) |
 | TFBUS_CMD `0x31`: `0x17` SetNextPage, `0x18` SetPrevPage, `0x10 n` SetPageNr | zmiana strony (z zawijaniem 4 → 1); `0x10 00` z inicjalizacji jest pomijane |
 | TFBUS_CMD `0x31 0x16 n` GestureDisplayMode, `0x30` kanał 0 podkomendy 2–5 (ikony gestów) | przy n ≠ 0 gest jest pokazywany na OLED-zie przez 1 s (tekst ikony albo nazwa kierunku; wygląd i czas założone) |
 | każda inna ramka unicast | ACK |
@@ -83,7 +87,7 @@ Brakuje / nie zostało rozpoznane:
   tylko w rogu przycisku, nie na OLED-zie. Założenie (z kolejności ramek inicjalizacji,
   niepotwierdzone przechwytem z niepustą ikoną): `0x00` to IconA, `0x01` to IconB — rysowane na
   przycisku, zob. [Ikony przycisków](#ikony-przycisków).
-- **Polecenia rysowania** ClearScreen (`0x04`), DrawLine (`0x06 [x y xe ye kolor]`), DrawPoint
+- **Polecenia rysowania** DrawLine (`0x06 [x y xe ye kolor]`), DrawPoint
   (`0x07 [x y kolor]`), DrawIcon (`0x08 [x y plik(16) 0]`), DrawBox (`0x1b [x y w h kolor]`),
   ShowButtons (`0x03`) — format ramek znany (sterownik CLU je wysyła), panel ich jeszcze nie rysuje.
   PrintFloat przychodzi jako zwykły PrintText (`0x0a`).
@@ -121,9 +125,10 @@ Brakuje / nie zostało rozpoznane:
   GT911; palec zostaje przy ćwiartce, w której zaczął). Przeciągnięcie palca (>24 px) nie jest
   naciśnięciem: naciśnięcie trafia do CLU dopiero po 80 ms bez ruchu albo przy puszczeniu.
 - Pasek stanu z połączeniem z CLU, adresem RS485 i temperaturą.
-- Numer seryjny i gotowa linia do OM.LUA na ekranie i na USB przy starcie.
-- Diagnostyka na USB: co 5 s statystyki RS485 (`[rs485] rx … errors, frames ok/bad, tx, addr,
-  last rx`), co 30 s surowy odczyt temperatury.
+- Numer seryjny na ekranie (dopóki CLU nie nada adresu) i na USB, a gotowa linia do OM.LUA na USB
+  przy starcie.
+- Diagnostyka na USB: co 5 s, jeśli przyszły nowe bajty, statystyki RS485 (`[rs485] rx … errors,
+  frames ok/bad, polls, tx, addr, last rx`), co 30 s surowy odczyt temperatury.
 - Podgląd UI i testy bez sprzętu, w tym odtwarzanie prawdziwego zrzutu magistrali.
 
 ## Sprzęt
@@ -178,6 +183,7 @@ wygenerowania potrzeba Pillow i Noto Sans: `python3 tools/gen_font.py > src/font
 | Budzenie stuknięciem | włączone | `cmake -B build -DPANEL_TAP_WAKE=OFF` |
 | Czułość stuknięcia | szczyt `0.5` g², cisza `0.2` g² | `cmake -B build -DPANEL_TAP_PEAK_G2=0.3 -DPANEL_TAP_QUIET_G2=0.1` (cisza < szczyt) |
 | Czułość dotyku (GT911) | dotyk `60`, puszczenie `40` (fabrycznie `80` / `60`: lekkie stuknięcia opuszkiem gubione) | `cmake -B build -DPANEL_TOUCH_LEVEL=50 -DPANEL_TOUCH_LEAVE_LEVEL=30` (niżej = czulej, puszczenie < dotyk; zapisywane w GT911, zostaje po zmianie firmware) |
+| Korekta temperatury | `-6.8` °C (samonagrzewanie płytki) | `cmake -B build -DCMAKE_C_FLAGS=-DPANEL_TEMP_OFFSET=-5.0f` |
 
 **Uśpienie ekranu** (ochrona LCD przed utrwaleniem obrazu): po `ProximityTimeout` (domyślnie 5 s,
 ustawiane z OM) bez dotyku ekran zasypia (CLU dostaje OnDisplayOff): podświetlenie w 1 s spada do
@@ -201,7 +207,8 @@ go trzaśnięcie drzwiami. Kroków w pokoju IMU nie wykrywa: drgania ściany są
 Obraz przesuwa się też o 1 piksel po obwodzie kwadratu ±2 px (najwyżej co 2 min, 16 pozycji), żeby
 ostre statyczne krawędzie (narożniki, kropki stanu i stron) nie utrwalały się w jednym miejscu —
 tylko gdy ekran jest przyciemniony lub wygaszony, nigdy przy pełnej jasności. Przesuwany jest tylko
-tablica adresów wierszy DMA, bez przerysowania; przy brzegu może być widoczny pasek czerni do 2 px.
+tablica adresów wierszy DMA, bez przerysowania; przy górnym lub dolnym brzegu może być widoczny pasek
+czerni do 2 px, a przy bocznym — sąsiednie piksele tła (w wierszach OLED-a powtórzony skrajny piksel).
 
 Punktów „OLED-a” nie ma w buforze ramki (313 KB zamiast 461 KB): drugi rdzeń (core1) składa każdy
 wiersz przechodzący przez OLED z jego 1-bitowej zawartości tuż przed wysłaniem go do LCD
@@ -214,12 +221,12 @@ widziano prawdziwe panele (`0x0f057bxx`).
 **Temperatura** pochodzi z czujnika w IMU QMI8658 (zapasowo: wewnętrzny czujnik RP2350), odczyt raz
 na sekundę. Odrzucane są nieudane transfery I2C i wartości spoza -30..85 °C; CLU dostaje medianę z
 5 ostatnich poprawnych próbek, obciętą do 0 °C. Układ leży obok RP2350 i podświetlenia LCD, więc
-pokazuje więcej niż temperatura pokoju. Kalibracja: korekta = temperatura pokoju − wartość
-`[temp] raw` wypisywana na USB co 30 s.
+pokazuje więcej niż temperatura pokoju. Kalibracja: korekta (`PANEL_TEMP_OFFSET`) = temperatura
+pokoju − wartość `[temp] raw` wypisywana na USB co 30 s.
 
 ### Ikony przycisków
 
-IconA / IconB z `PANEL_BUTTON` (`SetIconA` / `SetIconB`, nazwa pliku do 9 znaków) to pliki PNG na
+IconA / IconB z `PANEL_BUTTON` (`SetIconA` / `SetIconB`, nazwa do 16 znaków, łącznie z `~`) to pliki PNG na
 karcie SD (FAT32 / exFAT) w katalogu `icons`: ikona `lampa` → `/icons/lampa.png`, `~lampa` → ten sam
 plik w negatywie (odwrócone kolory, przezroczystość bez zmian). Ikona jest rysowana pośrodku
 przycisku (w jego rogu ekranu, obok etykiety), w kolorze i z przezroczystością:
@@ -255,7 +262,8 @@ CLU ponawia ADDR_ASSIGN tylko co ok. 3 s. Firmware tego nie naprawi: pomaga tylk
 ### Dodanie panelu do CLU
 
 Panel przedstawia się jako hwType `0x03`, fwType `3`, fwApiVer `4`. Numer seryjny i linia do OM.LUA
-są wypisywane przy starcie na USB i na ekranie.
+są wypisywane przy starcie na USB; numer seryjny (dziesiętnie) widać też na ekranie, dopóki CLU nie
+nada adresu.
 
 - **Ręcznie (ESP32 CLU)** — dopisz moduł i obiekty do OM.LUA, np.:
   ```lua
@@ -272,7 +280,7 @@ są wypisywane przy starcie na USB i na ekranie.
 ## Testy
 
 > **Pokrycie testami:** Ponad 490 sprawdzeń, pokryte 98,8% linii (83,3% gałęzi) kodu C
-> kompilowanego w testach hosta (`src/`, `board/bsp/`).
+> kompilowanego w testach hosta (`core/`, `src/`, `board/bsp/`).
 > Testy hosta zastępują Pico SDK zaślepkami: nie sprawdzają PIO, DMA, RS485 ani zegarów na
 > prawdziwym sprzęcie.
 

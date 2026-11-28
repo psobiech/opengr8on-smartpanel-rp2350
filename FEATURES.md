@@ -15,6 +15,8 @@ na płytce Waveshare RP2350-Touch-LCD-4. Szczegóły konfiguracji, budowania i p
 - **Kolorowa ikona** (`SetIconA` / `SetIconB`) pośrodku przycisku — zob. [Ikony](#5-ikony-przycisków).
 - **Dioda przy przycisku**: zielona, czerwona, wyłączona; `ShowOK` / `ShowError` powodują miganie
   przez 2 s, po czym dioda wraca do poprzedniego koloru.
+- **Bistabilny włączony** świeci zieloną diodą, jeśli CLU nie ustawiło jej koloru.
+- **Klik buzzera** przy każdym naciśnięciu (2700 Hz, 30 ms); `BuzzerValue` go wyłącza.
 - **ButtonsLEDMode** 1: dioda lokalizacyjna widoczna także przy wyłączonej diodzie.
 - **Podświetlenie wciśnięcia**: narożnik i poświata w rogu, gasnąca w 260 ms.
 
@@ -90,12 +92,13 @@ na płytce Waveshare RP2350-Touch-LCD-4. Szczegóły konfiguracji, budowania i p
 - Przedstawia się jako **SMART_PANEL_FM_4**: hwType `0x03`, fwType `3`, fwApiVer `4`.
 - **Wykrywanie w OM** (DISCOVER): panel bez adresu zgłasza się sam, w jednej z 32 szczelin
   czasowych, tylko na wolnej magistrali — unikając kolizji z innymi modułami.
-- **Gotowa linia do OM.LUA** oraz numer seryjny na ekranie i na USB przy starcie (do ręcznego
-  dodania).
+- **Gotowa linia do OM.LUA** i numer seryjny na USB przy starcie (do ręcznego dodania); numer
+  seryjny także na ekranie, dopóki CLU nie nada adresu.
 - **Numer seryjny** stały dla płytki (z unikalnego ID flash, zakres `0x0f05f000..0x0f05ffff`, z dala
   od prawdziwych paneli) albo ustawiany przy budowaniu.
 - **Pełna obsługa adresowania**: RESET, SEEK, ADDR_ASSIGN, STATUS_POLL; VERSION_QUERY bez
-  odpowiedzi, tak jak w prawdziwym panelu; każda inna ramka do panelu — ACK.
+  odpowiedzi, tak jak w prawdziwym panelu; RESET wysłany do panelu (unicast) zwalnia adres bez ACK;
+  każda inna ramka do panelu — ACK.
 - **Żadne krótkie dotknięcie nie ginie**: kolejka zmian (24 pozycje), jedna zmiana na odpytanie,
   więc CLU zawsze widzi 1, potem 0.
 
