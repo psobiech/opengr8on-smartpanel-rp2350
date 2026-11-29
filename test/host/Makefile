@@ -21,7 +21,7 @@ FW_INC := -Istubs -I$(BSP) -I$(CORE) -I$(SRC)
 STUBS := $(wildcard stubs/*.h stubs/*/*.h)
 HDRS := $(wildcard $(CORE)/*.h $(SRC)/*.h $(BSP)/*.h)
 
-TESTS := $(addprefix $(OUT)/,test_panel test_png test_main test_icons test_scanout test_bsp test_display)
+TESTS := $(addprefix $(OUT)/,test_panel test_png test_main test_icons test_firmware_update test_scanout test_bsp test_display)
 
 $(OUT)/test_panel: test_panel.c $(CORE)/panel_core.c $(PROTO)/tfbus_frame.c $(HDRS)
 	$(CC) $(CFLAGS) -I$(CORE) -I$(PROTO)/include -o $@ $(filter %.c,$^)
@@ -36,6 +36,9 @@ $(OUT)/test_main: test_main.c $(SRC)/main.c $(CORE)/panel_core.c $(SRC)/ui.c $(S
 
 $(OUT)/test_icons: test_icons.c $(SRC)/icons.c $(CORE)/png_icon.c $(PUFF)/puff.c $(STUBS) $(HDRS)
 	$(CC) $(CFLAGS) $(FW_INC) -I$(PUFF) -o $@ test_icons.c $(CORE)/png_icon.c $(PUFF)/puff.c
+
+$(OUT)/test_firmware_update: test_firmware_update.c $(SRC)/firmware_update.c $(STUBS) $(HDRS)
+	$(CC) $(CFLAGS) $(FW_INC) -o $@ test_firmware_update.c
 
 $(OUT)/test_scanout: test_scanout.c $(SRC)/scanout.c $(SRC)/ui.c $(STUBS) $(HDRS)
 	$(CC) $(CFLAGS) $(FW_INC) -o $@ test_scanout.c $(SRC)/ui.c -lm
@@ -56,6 +59,7 @@ test: $(TESTS)
 	$(OUT)/test_png
 	$(OUT)/test_main
 	$(OUT)/test_icons
+	$(OUT)/test_firmware_update
 	$(OUT)/test_scanout
 	$(OUT)/test_bsp
 	$(OUT)/test_display

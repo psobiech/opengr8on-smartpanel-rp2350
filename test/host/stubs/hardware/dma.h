@@ -35,6 +35,7 @@ void channel_config_set_irq_quiet(dma_channel_config *config, bool irq_quiet);
 void dma_channel_configure(uint channel, const dma_channel_config *config, volatile void *write_address,
                            const volatile void *read_address, uint transfer_count, bool trigger);
 void dma_channel_claim(uint channel);
+void dma_channel_unclaim(uint channel);
 int dma_claim_unused_channel(bool required);
 void dma_channel_set_read_addr(uint channel, const volatile void *read_address, bool trigger);
 void dma_channel_abort(uint channel);

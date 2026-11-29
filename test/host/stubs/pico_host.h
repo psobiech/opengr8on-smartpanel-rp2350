@@ -1,6 +1,7 @@
 // Host stand-in for the Pico SDK headers the firmware sources include (src/main.c, src/scanout.c,
-// src/icons.c and the board headers they pull in). Only declarations: each host test defines the
-// functions it needs as fakes that record the calls (test_main.c, test_scanout.c, test_icons.c).
+// src/icons.c, src/firmware_update.c and the board headers they pull in). Only declarations: each
+// host test defines the functions it needs as fakes that record the calls (test_main.c,
+// test_scanout.c, test_icons.c, test_firmware_update.c).
 #pragma once
 
 #include <stdbool.h>
@@ -121,3 +122,55 @@ void pico_get_unique_board_id(pico_unique_board_id_t *board_id);
 
 // pico/multicore.h
 void multicore_launch_core1(void (*entry)(void));
+
+// hardware/structs/watchdog.h
+typedef struct {
+    volatile uint32_t scratch[8];
+} watchdog_hw_t;
+extern watchdog_hw_t g_fake_watchdog_hw;
+#define watchdog_hw (&g_fake_watchdog_hw)
+
+// hardware/flash.h
+#define FLASH_SECTOR_SIZE (1u << 12)
+void flash_range_erase(uint32_t flash_offs, size_t count);
+void flash_range_program(uint32_t flash_offs, const uint8_t *data, size_t count);
+void flash_start_xip(void);
+
+// pico/bootrom.h, boot/picobin.h, boot/picoboot_constants.h (as src/firmware_update.c uses them)
+#define XIP_BASE                                     0x10000000u
+#define BOOTROM_OK                                   0
+#define BOOT_TYPE_NORMAL                             0
+#define BOOT_TYPE_FLASH_UPDATE                       4
+#define REBOOT2_FLAG_REBOOT_TYPE_FLASH_UPDATE        0x4
+#define REBOOT2_FLAG_NO_RETURN_ON_SUCCESS            0x100
+#define PT_INFO_PARTITION_LOCATION_AND_FLAGS         0x0010
+#define PT_INFO_SINGLE_PARTITION                     0x8000
+#define PICOBIN_BLOCK_MARKER_START                   0xffffded3u
+#define PICOBIN_PARTITION_LOCATION_FIRST_SECTOR_LSB  0
+#define PICOBIN_PARTITION_LOCATION_FIRST_SECTOR_BITS 0x00001fffu
+#define PICOBIN_PARTITION_LOCATION_LAST_SECTOR_LSB   13
+#define PICOBIN_PARTITION_LOCATION_LAST_SECTOR_BITS  0x03ffe000u
+typedef struct {
+    int8_t diagnostic_partition_index;
+    uint8_t boot_type;
+    int8_t partition;
+    uint8_t tbyb_and_update_info;
+    uint32_t boot_diagnostic;
+    uint32_t reboot_params[2];
+} boot_info_t;
+int rom_reboot(uint32_t flags, uint32_t delay_ms, uint32_t p0, uint32_t p1);
+int rom_explicit_buy(uint8_t *buffer, uint32_t buffer_size);
+int rom_load_partition_table(uint8_t *workarea_base, uint32_t workarea_size, bool force_reload);
+int rom_get_boot_info(boot_info_t *info);
+int rom_get_b_partition(uint pi_a);
+int rom_get_partition_table_info(uint32_t *out_buffer, uint32_t out_buffer_word_size, uint32_t partition_and_flags);
+int rom_get_last_boot_type(void);
+#define ROM_FUNC_EXPLICIT_BUY           0x4245u
+#define ROM_FUNC_CONNECT_INTERNAL_FLASH 0x4649u
+#define ROM_FUNC_FLASH_EXIT_XIP         0x5845u
+#define ROM_FUNC_FLASH_FLUSH_CACHE      0x4346u
+typedef int (*rom_explicit_buy_fn)(uint8_t *buffer, uint32_t buffer_size);
+typedef void (*rom_connect_internal_flash_fn)(void);
+typedef void (*rom_flash_exit_xip_fn)(void);
+typedef void (*rom_flash_flush_cache_fn)(void);
+void *rom_func_lookup_inline(uint32_t code);

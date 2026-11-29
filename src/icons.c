@@ -5,6 +5,7 @@
 
 #include "f_util.h"
 #include "ff.h"
+#include "hardware/dma.h"
 #include "pico/time.h"
 
 #define ICON_SLOTS     5           // decoded icons in RAM (12.3 KB each): the 4 on screen + 1
@@ -12,6 +13,10 @@
 #define WORK_BYTES     (48 * 1024) // a PNG file + its decoded rows (37 KB for a 96x96 RGBA image)
 #define ICON_IN_USE_US 1000000     // looked up this recently: on screen, never evicted
 #define RETRY_US       30000000    // a failed icon on screen / a missing card: tried again this often
+// icons_init runs a few ms after power-up / reset, before the card answers: the driver tries
+// CMD0 / CMD8 for only ~5 ms (sd_sdio_begin), so the boot mount is tried again a few times.
+#define BOOT_MOUNT_ATTEMPTS 5
+#define BOOT_MOUNT_RETRY_MS 100
 
 typedef enum { ICON_UNUSED = 0, ICON_QUEUED, ICON_READY, ICON_FAILED } icon_state_t;
 
@@ -42,7 +47,15 @@ static bool valid_file_name(const char *file_name);
 
 void icons_init(void)
 {
-    mount_card(time_us_64());
+    // The display scan-out takes DMA channel 0 by number later (board/bsp/pio_rgb.c); the SD driver
+    // claims two free channels at its first use, so channel 0 is kept out of its reach meanwhile.
+    dma_channel_claim(0);
+    bool mounted = mount_card(time_us_64());
+    for (int attempt = 1; !mounted && attempt < BOOT_MOUNT_ATTEMPTS; attempt++) {
+        sleep_ms(BOOT_MOUNT_RETRY_MS);
+        mounted = mount_card(time_us_64());
+    }
+    dma_channel_unclaim(0);
 }
 
 const png_icon_t *icons_find(const char *name)

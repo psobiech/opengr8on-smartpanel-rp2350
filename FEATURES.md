@@ -126,6 +126,10 @@ na płytce Waveshare RP2350-Touch-LCD-4. Szczegóły konfiguracji, budowania i p
   Przesuwanie obrazu tylko przez tablicę adresów wierszy DMA, bez przerysowywania.
 - **Progi dotyku GT911** zapisywane w GT911 tylko przy zmianie (dotyk 60 / puszczenie 40,
   fabrycznie 80 / 60).
+- **Aktualizacja firmware z karty SD** (`src/firmware_update.c`): `smartpanel.bin` zapisywany przy
+  starcie do wolnej partycji A/B, uruchamiany na próbę (TBYB) i zatwierdzany (`rom_explicit_buy`)
+  po udanym starcie, 5 s pracy i restarcie (do tego czasu różowa kropka CLU na pasku stanu); inaczej
+  bootrom wraca do poprzedniego firmware. TX RS485 w stanie wysokim przez cały zapis.
 
 ## 10. Czego brakuje
 
@@ -145,7 +149,8 @@ na płytce Waveshare RP2350-Touch-LCD-4. Szczegóły konfiguracji, budowania i p
 - Co 30 s surowy odczyt temperatury (`[temp] raw`) — do kalibracji.
 - `[panel]` — adres, DISCOVER, zmiany trybu, etykiety, ikony, nieobsłużone ramki.
 - `[tap]` — każde stuknięcie; `[icons]` — wczytane ikony i błędy; `[scanout]` — wiersze OLED-a
-  złożone za późno; `[loop]` — najdłuższy krok pętli głównej, gdy ≥ 20 ms.
+  złożone za późno; `[loop]` — najdłuższy krok pętli głównej, gdy ≥ 20 ms; `[update]` — aktualizacja
+  z karty SD (postęp, przyczyna odrzucenia, zatwierdzenie).
 
 ## 12. Rozwój
 

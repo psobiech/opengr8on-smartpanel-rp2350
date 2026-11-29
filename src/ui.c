@@ -59,7 +59,7 @@ static const rgb_t TXT = RGB(0xe3ebff), TXT_DIM = RGB(0x6b7a99);
 static const rgb_t LED_G = RGB(0x3cf27e), LED_R = RGB(0xff4f5e), LED_LOC = RGB(0x27324a);
 static const rgb_t BEZEL = RGB(0x04060a), BEZEL_EDGE = RGB(0x1e2a40);
 static const rgb_t PIX_ON = RGB(0xeef7ff), PIX_HALO = RGB(0x5d8fc4), PIX_OFF = RGB(0x0b1019);
-static const rgb_t AMBER = RGB(0xffb547), OFF = RGB(0x46516a);
+static const rgb_t AMBER = RGB(0xffb547), OFF = RGB(0x46516a), PINK = RGB(0xff5fd2);
 
 // RGB565 with 4x4 ordered dithering: smooth gradients without banding. In RAM: read per scan line
 // on core1 (ui_compose_oled_row).
@@ -153,7 +153,7 @@ void ui_render(const ui_view_t *view)
     }
     if (s_first || view->link != s_prev.link || view->address != s_prev.address ||
         view->temperature_deci != s_prev.temperature_deci || view->has_temperature != s_prev.has_temperature ||
-        view->serial_number != s_prev.serial_number) {
+        view->serial_number != s_prev.serial_number || view->firmware_on_trial != s_prev.firmware_on_trial) {
         draw_status(view);
     }
     s_prev = *view;
@@ -381,7 +381,9 @@ static void draw_status(const ui_view_t *view)
     int text_y = (STAT_H - font_small.height) / 2 + 1;
     mask_text(&font_small, 22, text_y, left);
     mask_text(&font_small, UI_W - 20 - 8 - text_width(&font_small, right), text_y, right);
-    rgb_t dot_color = view->link == 2 ? LED_G : view->link == 1 ? AMBER : OFF;
+    // pink while a new firmware is on trial (until it is kept), then the CLU link
+    rgb_t dot_color = view->firmware_on_trial ? PINK : view->link == 2 ? LED_G : view->link == 1 ? AMBER : OFF;
+    bool dot_glows = view->link == 2 || view->firmware_on_trial;
     float dot_center_y = STAT_H / 2.0f + 0.5f;
     for (int y = 0; y < STAT_H; y++) {
         uint16_t *row = row_pixels(STAT_Y + y) + 10;
@@ -398,7 +400,7 @@ static void draw_status(const ui_view_t *view)
             if (dot_coverage) {
                 color = mix(color, dot_color, dot_coverage);
             }
-            if (view->link == 2 && distance < 10.0f) { // soft glow when online
+            if (dot_glows && distance < 10.0f) { // soft glow when online / on trial
                 float falloff = 1.0f - distance / 10.0f;
                 color = mix(color, dot_color, clamp255(falloff * falloff * 90.0f));
             }

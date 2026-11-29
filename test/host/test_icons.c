@@ -1,6 +1,7 @@
 // Host tests for the button icon cache (src/icons.c, included: its state is static). FatFS is a
 // fake over files held in memory (the PNG fixtures), the decoder is the real core/png_icon.c.
-// Covered: the queue (one icon per icons_poll), the missing card and its retry, the card lost
+// Covered: the queue (one icon per icons_poll), the missing card and its retry (at boot and every
+// RETRY_US), the card lost
 // while reading, file name checks (the name comes from the CLU), file / decode errors, the
 // negative ('~name'), eviction of icons not on screen and the 32-name table.
 #include <stdarg.h>
@@ -23,7 +24,11 @@ typedef struct {
 static fake_file_t g_files[48];
 static int g_file_count;
 static FRESULT g_mount_result = FR_OK;
+static int g_mounts_until_ready; // f_mount returns FR_NOT_READY this many more times (card powering up)
+static int g_sleeps;
 static int g_mounts, g_unmounts, g_opens, g_reads;
+static bool g_dma_channel0_claimed;
+static int g_mounts_with_dma_channel0_claimed;
 static uint64_t g_now_us;
 
 static void test_without_card(void);
@@ -61,14 +66,18 @@ static void test_without_card(void)
     g_now_us = 1000000;
     g_mount_result = FR_NOT_READY;
     icons_init();
-    check("boot without a card: mount tried once", g_mounts == 1 && !s_card_mounted);
+    check("boot without a card: mount tried BOOT_MOUNT_ATTEMPTS times, BOOT_MOUNT_RETRY_MS apart",
+          g_mounts == BOOT_MOUNT_ATTEMPTS && g_sleeps == BOOT_MOUNT_ATTEMPTS - 1 && !s_card_mounted &&
+              g_now_us == 1000000 + (BOOT_MOUNT_ATTEMPTS - 1) * BOOT_MOUNT_RETRY_MS * 1000);
+    check("boot: DMA channel 0 kept from the SD driver while mounting, free again for the display",
+          g_mounts_with_dma_channel0_claimed == BOOT_MOUNT_ATTEMPTS && !g_dma_channel0_claimed);
     check("empty name: no icon, nothing queued", icons_find("") == NULL && find_entry("") == NULL);
     check("unknown icon: NULL while queued", icons_find("bulb_on") == NULL && find_entry("bulb_on")->state == ICON_QUEUED);
     icons_poll();
-    check("no card: failed without another mount within RETRY_US", g_mounts == 1 &&
+    check("no card: failed without another mount within RETRY_US", g_mounts == BOOT_MOUNT_ATTEMPTS &&
                                                                       find_entry("bulb_on")->state == ICON_FAILED);
     icons_poll();
-    check("nothing queued: icons_poll does nothing", g_mounts == 1 && g_opens == 0);
+    check("nothing queued: icons_poll does nothing", g_mounts == BOOT_MOUNT_ATTEMPTS && g_opens == 0);
     add_fixture("bulb_on", "bulb_on.png");
     g_mount_result = FR_OK;
     g_now_us += RETRY_US - 1;
@@ -78,7 +87,7 @@ static void test_without_card(void)
     check("failed icon on screen: queued again after RETRY_US", icons_find("bulb_on") == NULL &&
                                                                     find_entry("bulb_on")->state == ICON_QUEUED);
     icons_poll();
-    check("card inserted meanwhile: mounted on the retry", g_mounts == 2 && s_card_mounted);
+    check("card inserted meanwhile: mounted on the retry", g_mounts == BOOT_MOUNT_ATTEMPTS + 1 && s_card_mounted);
     const png_icon_t *icon = icons_find("bulb_on");
     check("card inserted meanwhile: the icon loads", icon && icon->width == 64 && icon->height == 64);
 
@@ -89,8 +98,14 @@ static void test_without_card(void)
     icons_find("bulb_on");
     icons_poll();
     check("still no card after RETRY_US: mount tried again, icon failed",
-          g_mounts == 3 && find_entry("bulb_on")->state == ICON_FAILED);
+          g_mounts == BOOT_MOUNT_ATTEMPTS + 2 && find_entry("bulb_on")->state == ICON_FAILED);
     g_mount_result = FR_OK;
+
+    // a card that answers only after a while at boot
+    g_mounts = g_sleeps = 0;
+    g_mounts_until_ready = 2;
+    icons_init();
+    check("boot: card answering on the third attempt is mounted", g_mounts == 3 && g_sleeps == 2 && s_card_mounted);
     s_card_mounted = true;
 }
 
@@ -277,10 +292,21 @@ uint64_t time_us_64(void)
     return g_now_us;
 }
 
+void sleep_ms(uint32_t delay_ms)
+{
+    g_sleeps++;
+    g_now_us += delay_ms * 1000ull;
+}
+
 FRESULT f_mount(FATFS *filesystem, const char *path, BYTE option)
 {
     (void)filesystem, (void)path, (void)option;
     g_mounts++;
+    g_mounts_with_dma_channel0_claimed += g_dma_channel0_claimed;
+    if (g_mounts_until_ready > 0) {
+        g_mounts_until_ready--;
+        return FR_NOT_READY;
+    }
     return g_mount_result;
 }
 
@@ -324,6 +350,16 @@ FRESULT f_close(FIL *file)
 {
     (void)file;
     return FR_OK;
+}
+
+void dma_channel_claim(uint channel)
+{
+    g_dma_channel0_claimed |= channel == 0;
+}
+
+void dma_channel_unclaim(uint channel)
+{
+    g_dma_channel0_claimed &= channel != 0;
 }
 
 const char *FRESULT_str(FRESULT result)

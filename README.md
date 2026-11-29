@@ -164,8 +164,22 @@ cmake -B build -DPICO_SDK_PATH=~/pico-sdk
 cmake --build build -j
 ```
 
-Wynik: `build/smartpanel.uf2`. Wgrywanie: przytrzymaj **BOOT**, podłącz USB, skopiuj
-`build/smartpanel.uf2` na dysk RP2350, który się pojawi.
+Wynik: `build/smartpanel.uf2`, `build/smartpanel.bin` (do aktualizacji z karty SD) i
+`build/partition_table.uf2` (tablica partycji A/B).
+
+Wgrywanie: przytrzymaj **BOOT**, podłącz USB i skopiuj plik na dysk RP2350, który się pojawi.
+
+- **Bez aktualizacji z karty SD** wystarczy sam `build/smartpanel.uf2` (firmware działa od początku
+  flash; aktualizacja z karty jest wtedy pomijana z komunikatem na USB).
+- **Z aktualizacją z karty SD** najpierw, jednorazowo, `build/partition_table.uf2`: płytka wraca do
+  trybu BOOTSEL (brak firmware), wtedy skopiuj `build/smartpanel.uf2`. Później wystarczy sam
+  `build/smartpanel.uf2` albo karta SD (zob. [Aktualizacja z karty SD](#aktualizacja-z-karty-sd)).
+  Wgranie tablicy partycji kasuje obecny firmware.
+
+Firmware ma flagę TBYB (try before you buy): bootrom uruchamia nowy obraz tylko po wgraniu (UF2,
+picotool, karta SD), a obraz zatwierdza się sam po 5 s pracy i jednym restarcie (do tego czasu
+różowa kropka CLU). Obraz wgrany debuggerem (SWD) i
+uruchomiony zwykłym resetem nie jest zatwierdzony, więc bootrom go pomija.
 
 Fonty (`src/font_aa.h`, Noto Sans, SIL Open Font License 1.1) są w repo. Do ich ponownego
 wygenerowania potrzeba Pillow i Noto Sans: `python3 tools/gen_font.py > src/font_aa.h`.
@@ -243,6 +257,29 @@ także montowanie karty (bez karty blokuje pętlę do ~1 s). Zmieniony plik już
 się po restarcie. Na USB: `[icons] 0:/icons/lampa.png: 48x48` albo przyczyna błędu. OLED-a ikony nie
 zmieniają (widok przycisków na OLED-zie jest pusty).
 
+### Aktualizacja z karty SD
+
+Skopiuj `build/smartpanel.bin` do głównego katalogu karty SD jako `smartpanel.bin` i uruchom
+panel ponownie. Przy starcie, zanim ruszy wyświetlacz, firmware:
+
+1. zapisuje plik do partycji (A albo B), z której nie działa (kilka sekund),
+2. zmienia nazwę pliku na `smartpanel.bin.done` (instalacja tylko raz),
+3. uruchamia nowy firmware na próbę (flash update reboot, TBYB).
+
+Nowy firmware na próbie świeci kropką CLU na pasku stanu na różowo. Po udanym starcie i 5 s pracy
+pętli głównej restartuje się (ok. 2 s) i na samym początku następnego startu, zanim ruszy cokolwiek
+innego, zatwierdza się (`rom_explicit_buy`); bootrom kasuje wtedy pierwszy sektor poprzedniego
+(RP2350 datasheet 5.1.17), a kropka wraca do zwykłego koloru. Zapis do flash przy działającym
+całym panelu (core1, DMA, 240 MHz) zawieszał go. Jeśli nowy firmware zawiesi
+się albo zrestartuje wcześniej, watchdog bootromu (16,7 s) i kolejny start wracają do poprzedniego
+firmware; nieudane zatwierdzenie zostawia różową kropkę do tego powrotu. Pin TX RS485 jest w stanie wysokim przez
+cały zapis; panel nie odpowiada CLU do startu nowego firmware.
+
+Odrzucany jest plik większy niż partycja (2044 KB), plik bez nagłówka obrazu RP2350 (np. `.uf2`)
+oraz cała aktualizacja bez tablicy partycji A/B (zob. [Budowanie](#budowanie)). Nie udało się
+zmienić nazwy pliku (karta tylko do odczytu)? Nowy firmware nie jest uruchamiany. Na USB:
+`[update] …` (przyczyna albo postęp).
+
 ### Magistrala
 
 115200 8N1. Odpowiedź wychodzi 800 µs po zapytaniu — szybsza kolidowała z ESP32 CLU, które jeszcze
@@ -252,8 +289,8 @@ Pin TX jest ustawiany w stan wysoki jako pierwsza rzecz w `main()`. Po resecie m
 pull-down, a transceiver z automatycznym kierunkiem nadaje, gdy TX jest nisko. Do czasu
 inicjalizacji UART (ok. 1,3 s, po wyświetlaczu i dotyku) magistrala była zablokowana, a
 prawdziwe moduły Grenton traciły wtedy adres. Zostaje czas, gdy przycisk reset jest wciśnięty,
-plus bootrom, do pierwszej linii `main()` (zmierzone ok. 150 ms), oraz cały tryb BOOTSEL
-(wgrywanie przez USB). Wtedy pin nadal jest nisko i to wystarcza, żeby prawdziwy moduł Grenton
+plus bootrom, do pierwszej linii `main()` (zmierzone ok. 150 ms), restart po aktualizacji z karty
+SD (to samo okno), oraz cały tryb BOOTSEL (wgrywanie przez USB). Wtedy pin nadal jest nisko i to wystarcza, żeby prawdziwy moduł Grenton
 na tej samej magistrali stracił adres. ESP32 CLU adresuje go ponownie w ok. 1 s, ale prawdziwe
 CLU ponawia ADDR_ASSIGN tylko co ok. 3 s. Firmware tego nie naprawi: pomaga tylko rezystor pull-up
 4,7–10 kΩ z wejścia TX transceivera (GPIO 8) do 3V3, silniejszy niż wewnętrzny pull-down

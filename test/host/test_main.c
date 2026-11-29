@@ -4,7 +4,7 @@
 // touch state machine (tap / hold / drag / swipe / several fingers / debounce / stale reports),
 // display sleep (dimming, blank, wake-touch swallowing, tap wake, pixel shift), the temperature
 // median, the buzzer, RS485 RX / TX turnaround, the log ring, the UI snapshot and the boot + main
-// loop.
+// loop (the SD firmware update is a fake here: test_firmware_update.c).
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -21,7 +21,7 @@ static int failures;
 static uint64_t g_now_us;
 static uint64_t g_slept_us;
 static int g_interrupts_disabled_depth;
-static char g_calls[2048]; // boot call log: "name arg,arg; "
+static char g_calls[4096]; // boot call log: "name arg,arg; "
 
 // GT911
 static bsp_touch_data_t g_touch_report;
@@ -43,6 +43,9 @@ static bool g_scanout_enabled = true;
 static int g_scanout_shift_x = 99, g_scanout_shift_y = 99, g_scanout_shifts;
 static uint32_t g_scanout_late_lines;
 static const uint8_t *g_scanout_oled;
+// firmware update (src/firmware_update.c)
+static bool g_firmware_on_trial;
+static int g_firmware_confirms;
 // icons
 static png_icon_t g_bulb_icon;
 static char g_icons_found[256];
@@ -78,6 +81,7 @@ static bsp_touch_interface_t g_touch_interface;
 static void test_read_temp_before_any_sample(void);
 static void test_boot_and_main_loop(void);
 static void test_boot_without_imu(void);
+static void test_firmware_on_trial(void);
 static void test_main_loop_schedule(void);
 static void test_touch_tap(void);
 static void test_touch_hold(void);
@@ -119,6 +123,7 @@ int main(void)
     test_boot_and_main_loop();
     test_boot_without_imu();
     test_main_loop_schedule();
+    test_firmware_on_trial();
     test_touch_tap();
     test_touch_hold();
     test_touch_drag();
@@ -159,13 +164,14 @@ static void test_boot_and_main_loop(void)
     g_imu_present = 1;
     g_imu_temperature = 25.0f;
     g_calls[0] = 0;
-    s_main_loop.touch = boot();
+    boot(&s_main_loop);
     for (int turn = 0; turn < 4; turn++) {
         main_loop_step(&s_main_loop);
     }
     free_framebuffer();
-    static const char k_boot_start[] = "gpio_init 8; gpio_put 8,1; gpio_set_dir 8,1; stdio_init_all; ";
-    check("boot: RS485 TX held high (idle) before anything else",
+    static const char k_boot_start[] =
+        "gpio_init 8; gpio_put 8,1; gpio_set_dir 8,1; firmware_update_keep; stdio_init_all; ";
+    check("boot: RS485 TX held high (idle) before anything else, then a proven new firmware kept",
           strncmp(g_calls, k_boot_start, sizeof k_boot_start - 1) == 0);
     check("boot: CPU and peripheral clock 240 MHz", strstr(g_calls, "set_sys_clock_khz 240000; ") != NULL &&
                                                         strstr(g_calls, "clock_configure 3,240000000; ") != NULL);
@@ -173,7 +179,15 @@ static void test_boot_and_main_loop(void)
           strstr(g_calls, "uart_init 115200; gpio_set_function 8,2; gpio_set_function 9,2; ") != NULL);
     check("boot: UART RX IRQ installed", strstr(g_calls, "irq_set_exclusive_handler 34; irq_set_priority 34,64; "
                                                          "irq_set_enabled 34,1; uart_set_irq_enables 1,0; ") != NULL);
-    check("boot: icons after the display init", strstr(g_calls, "scanout_start; ") < strstr(g_calls, "icons_init; "));
+    check("boot: card mounted, then the SD update, before the display init (DMA channel 0, core1 not started)",
+          strstr(g_calls, "set_sys_clock_khz 240000; ") < strstr(g_calls, "icons_init; firmware_update_from_card; ") &&
+              strstr(g_calls, "firmware_update_from_card; ") < strstr(g_calls, "scanout_start; "));
+    check("boot: update report and trial state once everything is up (RS485 last, USB enumerated by now)",
+          strstr(g_calls, "uart_set_irq_enables 1,0; ") <
+              strstr(g_calls, "firmware_update_report; firmware_update_on_trial; "));
+    check("boot: not on trial: nothing to keep, normal status dot",
+          !s_main_loop.firmware_on_trial && s_main_loop.firmware_confirm_us == 0 && g_firmware_confirms == 0 &&
+              !s_main_loop.view.firmware_on_trial);
     check("boot: GT911 touch / leave levels 60 / 40", g_touch_level == 60 && g_touch_leave_level == 40);
     check("boot: QMI8658 tap engine 0.5 / 0.2 g^2", s_have_imu && s_have_tap && g_tap_peak_g2 == 0.5f &&
                                                        g_tap_quiet_g2 == 0.2f);
@@ -232,7 +246,7 @@ static void test_boot_without_imu(void)
 {
     g_imu_present = 0;
     g_calls[0] = 0;
-    s_main_loop.touch = boot();
+    boot(&s_main_loop);
     main_loop_step(&s_main_loop); // its framebuffer is freed after test_main_loop_schedule
     check("boot without IMU: ADC temperature sensor enabled",
           strstr(g_calls, "adc_init; adc_set_temp_sensor_enabled 1; ") != NULL && !s_have_imu);
@@ -241,6 +255,35 @@ static void test_boot_without_imu(void)
     check("ADC temperature: 0.706 V is 27 C", fabsf(raw - 27.0f) < 0.3f);
     g_imu_present = 1;
     s_have_imu = true;
+}
+
+// A new firmware on trial: the status dot is pink until it is kept; it proves itself once, after
+// FIRMWARE_TRIAL_US of main loop (the real firmware_update_confirm reboots to keep it; when it
+// cannot, the dot stays pink until the bootrom brings the previous firmware back).
+static void test_firmware_on_trial(void)
+{
+    g_firmware_on_trial = true;
+    g_firmware_confirms = 0;
+    g_now_us += 1000000;
+    boot(&s_main_loop);
+    check("on trial: proves itself FIRMWARE_TRIAL_US after boot",
+          s_main_loop.firmware_on_trial && s_main_loop.firmware_confirm_us == g_now_us + FIRMWARE_TRIAL_US);
+    g_now_us += FIRMWARE_TRIAL_US - 1;
+    s_main_loop.next_render_us = 0;
+    main_loop_step(&s_main_loop);
+    check("on trial: not before FIRMWARE_TRIAL_US, status dot pink",
+          g_firmware_confirms == 0 && s_main_loop.view.firmware_on_trial);
+    g_now_us += 1;
+    main_loop_step(&s_main_loop);
+    check("on trial: confirmed once at FIRMWARE_TRIAL_US", g_firmware_confirms == 1 && s_main_loop.firmware_confirm_us == 0);
+    g_now_us += 100000;
+    s_main_loop.next_render_us = 0;
+    main_loop_step(&s_main_loop);
+    check("confirm returned (no reboot): not tried again, status dot stays pink",
+          g_firmware_confirms == 1 && s_main_loop.view.firmware_on_trial);
+    free_framebuffer();
+    g_firmware_on_trial = false;
+    s_main_loop.firmware_on_trial = false;
 }
 
 static void test_touch_tap(void)
@@ -1211,6 +1254,33 @@ uint32_t scanout_late_lines(void)
 void icons_init(void)
 {
     record_call("icons_init");
+}
+
+void firmware_update_from_card(void)
+{
+    record_call("firmware_update_from_card");
+}
+
+void firmware_update_keep(void)
+{
+    record_call("firmware_update_keep");
+}
+
+void firmware_update_report(void)
+{
+    record_call("firmware_update_report");
+}
+
+bool firmware_update_on_trial(void)
+{
+    record_call("firmware_update_on_trial");
+    return g_firmware_on_trial;
+}
+
+bool firmware_update_confirm(void)
+{
+    g_firmware_confirms++;
+    return false; // the real one reboots when it can
 }
 
 const png_icon_t *icons_find(const char *name)

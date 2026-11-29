@@ -1,4 +1,5 @@
-// Host stand-in for FatFS (ff.h) as src/icons.c uses it; test_icons.c fakes the functions.
+// Host stand-in for FatFS (ff.h) as src/icons.c and src/firmware_update.c use it; their tests fake
+// the functions.
 #pragma once
 
 #include <stdint.h>
@@ -31,6 +32,7 @@ typedef struct {
 typedef struct {
     const uint8_t *data;
     FSIZE_t size;
+    FSIZE_t position; // next f_read
 } FIL;
 
 #define FA_READ 0x01
@@ -41,3 +43,5 @@ FRESULT f_unmount(const char *path);
 FRESULT f_open(FIL *file, const char *path, BYTE mode);
 FRESULT f_read(FIL *file, void *buffer, UINT bytes_to_read, UINT *bytes_read);
 FRESULT f_close(FIL *file);
+FRESULT f_unlink(const char *path);
+FRESULT f_rename(const char *old_path, const char *new_path);

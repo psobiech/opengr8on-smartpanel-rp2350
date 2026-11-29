@@ -6,7 +6,8 @@
 
 #include "png_icon.h"
 
-// After the display init: the SD driver claims free DMA channels (the display claims channel 0).
+// Before the display init (DMA channel 0, see icons.c); also mounts the card for
+// firmware_update_from_card. Without a card it takes ~0.4 s (the mount is retried: see icons.c).
 void icons_init(void);
 // Cached icon for a CLU icon name ("~name": the negative). NULL for "", while it is still loading,
 // and if the card, the file or its decoding failed. A name not seen before is queued for

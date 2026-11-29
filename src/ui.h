@@ -45,6 +45,7 @@ typedef struct {
     uint32_t serial_number;
     int16_t temperature_deci; // 0.1 C
     bool has_temperature;
+    bool firmware_on_trial; // a new firmware not kept yet (firmware_update_on_trial): pink status dot
 } ui_view_t;
 
 // framebuffer: UI_FRAMEBUFFER_PIXELS

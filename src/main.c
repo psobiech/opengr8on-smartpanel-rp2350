@@ -8,7 +8,8 @@
 //                    interrupts (UART RX, GT911 INT, timers), at least every BLANK_WAKE_INTERVAL_US.
 //   QMI8658 tap engine -> a knock on the panel wakes the display like a touch (see tap_poll).
 //   core1         -> the rows through the OLED dot area, composed per scan line (src/scanout.c).
-//   SD card       -> button icons (IconA / IconB), loaded from the main loop (src/icons.c).
+//   SD card       -> button icons (IconA / IconB), loaded from the main loop (src/icons.c); a firmware
+//                    update (0:/smartpanel.bin) installed at boot (src/firmware_update.c).
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -19,6 +20,7 @@
 #include "bsp_i2c.h"
 #include "bsp_qmi8658.h"
 #include "bsp_st7701.h"
+#include "firmware_update.h"
 #include "hardware/adc.h"
 #include "hardware/clocks.h"
 #include "hardware/irq.h"
@@ -97,6 +99,9 @@ _Static_assert(0 < PANEL_TOUCH_LEAVE_LEVEL && PANEL_TOUCH_LEAVE_LEVEL < PANEL_TO
 #define PANEL_TAP_QUIET_G2 0.2f
 #endif
 #define TAP_POLL_US 20000 // QMI8658 STATUS1 read (I2C, shared with the GT911)
+// A new firmware on trial (src/firmware_update.c) proves itself by running the main loop this long,
+// then reboots to keep it: well inside the bootrom's 16.7 s from its start (boot() takes ~1.3-2.3 s).
+#define FIRMWARE_TRIAL_US 5000000
 _Static_assert(PANEL_DISPLAY_DIM_BRIGHTNESS >= 0 && PANEL_DISPLAY_DIM_BRIGHTNESS <= PANEL_DISPLAY_BRIGHTNESS &&
                    PANEL_DISPLAY_BRIGHTNESS <= 100,
                "0 <= PANEL_DISPLAY_DIM_BRIGHTNESS <= PANEL_DISPLAY_BRIGHTNESS <= 100 (percent)");
@@ -189,16 +194,19 @@ typedef struct {
 
 static finger_t s_fingers[FINGERS];
 
-// Main loop state: the touch controller, when each periodic step is due next, the UI view.
+// Main loop state: the touch controller, when each periodic step is due next, the UI view, a new
+// firmware on trial.
 typedef struct {
     bsp_touch_interface_t *touch;
     uint64_t next_temperature_us, next_touch_us, next_tap_us, next_render_us;
     ui_view_t view;
+    bool firmware_on_trial;       // not kept yet (pink status dot)
+    uint64_t firmware_confirm_us; // when it has proved itself (reboot to keep it); 0: not on trial or done
 } main_loop_t;
 
 static main_loop_t s_main_loop;
 
-static bsp_touch_interface_t *boot(void);
+static void boot(main_loop_t *loop);
 static void main_loop_step(main_loop_t *loop);
 static void set_cpu_clock(uint32_t mhz);
 static void buzzer_init(void);
@@ -233,18 +241,21 @@ static void on_log(const char *message, void *context);
 
 int main(void)
 {
-    s_main_loop.touch = boot();
+    boot(&s_main_loop);
     for (;;) {
         main_loop_step(&s_main_loop);
     }
 }
 
-// Everything up to the main loop. Returns the touch controller.
-static bsp_touch_interface_t *boot(void)
+// Everything up to the main loop; sets up its state.
+static void boot(main_loop_t *loop)
 {
-    rs485_release_bus(); // first: the display / touch / IMU init below takes ~1.3 s
+    rs485_release_bus();    // first: the display / touch / IMU init below takes ~1.3 s
+    firmware_update_keep(); // a proven new firmware is bought while nothing else runs yet
     stdio_init_all();
     set_cpu_clock(240);
+    icons_init();                // mounts the card; before the display init (DMA channel 0)
+    firmware_update_from_card(); // before scanout_start: reboots into a new firmware from the card
     bsp_i2c_init();
 
     // display: the UI framebuffer without the OLED dot area (313 KB; core1 composes the rows through
@@ -273,8 +284,6 @@ static bsp_touch_interface_t *boot(void)
     touch->init();
     bsp_gt911_set_touch_levels(PANEL_TOUCH_LEVEL, PANEL_TOUCH_LEAVE_LEVEL);
 
-    icons_init(); // after the display init (DMA channel 0)
-
     s_have_imu = bsp_qmi8658_init() != 0;
     if (!s_have_imu) {
         adc_init();
@@ -296,11 +305,15 @@ static bsp_touch_interface_t *boot(void)
            (unsigned long)s_panel.serial_number, (unsigned long)s_panel.serial_number);
     printf("OM.LUA: mm_%lu = OBJECT:new(2, 0x%08lx, 0x03, \"%08lx\")\n", (unsigned long)s_panel.serial_number,
            (unsigned long)s_panel.serial_number, (unsigned long)s_panel.serial_number);
-    return touch;
+    loop->touch = touch;
+    firmware_update_report();
+    loop->firmware_on_trial = firmware_update_on_trial();
+    loop->firmware_confirm_us = loop->firmware_on_trial ? time_us_64() + FIRMWARE_TRIAL_US : 0;
 }
 
 // One turn of the main loop: panel timing, display sleep, touch (100 Hz), tap (TAP_POLL_US),
-// temperature (1 s), buzzer, UI (<= 25 fps), icons, diagnostics; light sleep while blank.
+// temperature (1 s), buzzer, UI (<= 25 fps), icons, diagnostics, keeping a new firmware on trial
+// (FIRMWARE_TRIAL_US); light sleep while blank.
 static void main_loop_step(main_loop_t *loop)
 {
     uint64_t now = time_us_64();
@@ -336,6 +349,11 @@ static void main_loop_step(main_loop_t *loop)
         loop_step_done("temperature", step_start_us);
     }
 
+    if (loop->firmware_confirm_us && now >= loop->firmware_confirm_us) {
+        loop->firmware_confirm_us = 0;
+        firmware_update_confirm(); // reboots to keep it; returns when it cannot: stays pink until the revert
+    }
+
     uint16_t beep_frequency_hz, beep_duration_ms, beep_volume;
     bool beep;
     LOCKED(beep = panel_take_beep(&s_panel, &beep_frequency_hz, &beep_duration_ms, &beep_volume));
@@ -348,6 +366,7 @@ static void main_loop_step(main_loop_t *loop)
         loop->next_render_us = now + 30000;
         step_start_us = time_us_64();
         snapshot(&loop->view, now);
+        loop->view.firmware_on_trial = loop->firmware_on_trial;
         ui_render(&loop->view); // redraws only regions that changed
         loop_step_done("render", step_start_us);
     }
