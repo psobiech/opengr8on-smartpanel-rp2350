@@ -28,6 +28,7 @@
 #include "hardware/sync.h"
 #include "hardware/uart.h"
 #include "icons.h"
+#include "log.h"
 #include "panel_core.h"
 #include "pico/stdlib.h"
 #include "pico/unique_id.h"
@@ -118,7 +119,12 @@ static panel_t s_panel;
 
 // Logging: the core may log from the UART IRQ; lines are printed from the main loop.
 #define LOG_LINES 8
-static char s_log[LOG_LINES][120];
+typedef struct {
+    panel_log_level_t level;
+    uint32_t time_ms; // when it was logged
+    char message[120];
+} log_entry_t;
+static log_entry_t s_log[LOG_LINES];
 static volatile uint32_t s_log_write, s_log_read;
 
 // RS485 diagnostics (printed on USB every 5 s while something changes)
@@ -237,7 +243,7 @@ static void on_tx(const uint8_t *frame, size_t frame_length, void *context);
 static int64_t tx_alarm(alarm_id_t id, void *user_data);
 static int64_t buzzer_stop_alarm(alarm_id_t id, void *user_data);
 static void buzzer_stop(void);
-static void on_log(const char *message, void *context);
+static void on_log(panel_log_level_t level, const char *message, void *context);
 
 int main(void)
 {
@@ -291,8 +297,8 @@ static void boot(main_loop_t *loop)
     }
     if (s_have_imu && PANEL_TAP_WAKE) {
         s_have_tap = bsp_qmi8658_enable_tap(PANEL_TAP_PEAK_G2, PANEL_TAP_QUIET_G2);
-        printf("[tap] wake on tap: %s (peak %.2f g^2, quiet %.2f g^2)\n",
-               s_have_tap ? "on" : "off, the IMU did not accept the tap configuration", (double)PANEL_TAP_PEAK_G2,
+        LOG_INFO("tap", "wake on tap: %s (peak %.2f g^2, quiet %.2f g^2)",
+                 s_have_tap ? "on" : "off, the IMU did not accept the tap configuration", (double)PANEL_TAP_PEAK_G2,
                (double)PANEL_TAP_QUIET_G2);
     }
     buzzer_init();
@@ -301,10 +307,10 @@ static void boot(main_loop_t *loop)
     s_panel.log = on_log;
     panel_init(&s_panel, panel_sn());
     rs485_init();
-    printf("SMART_PANEL_FM_4 emulator  SN=0x%08lx (%lu)  hwType 3 fwType 3 fwApiVer 4\n",
-           (unsigned long)s_panel.serial_number, (unsigned long)s_panel.serial_number);
-    printf("OM.LUA: mm_%lu = OBJECT:new(2, 0x%08lx, 0x03, \"%08lx\")\n", (unsigned long)s_panel.serial_number,
-           (unsigned long)s_panel.serial_number, (unsigned long)s_panel.serial_number);
+    LOG_INFO("main", "SMART_PANEL_FM_4 emulator  SN=0x%08lx (%lu)  hwType 3 fwType 3 fwApiVer 4",
+             (unsigned long)s_panel.serial_number, (unsigned long)s_panel.serial_number);
+    LOG_INFO("main", "OM.LUA: mm_%lu = OBJECT:new(2, 0x%08lx, 0x03, \"%08lx\")", (unsigned long)s_panel.serial_number,
+             (unsigned long)s_panel.serial_number, (unsigned long)s_panel.serial_number);
     loop->touch = touch;
     firmware_update_report();
     loop->firmware_on_trial = firmware_update_on_trial();
@@ -574,7 +580,7 @@ static void tap_poll(uint64_t now)
         s_wake_touch = true;
         s_last_touch_us = now;
     }
-    printf("[tap]%s\n", woke ? " display woken" : "");
+    LOG_INFO("tap", "%s", woke ? "display woken" : "tap");
 }
 
 static void display_poll(uint64_t now)
@@ -710,7 +716,7 @@ static float read_temp(void)
     bool valid = !isnan(raw) && raw > -30.0f && raw < 85.0f;
     dropped += !valid;
     if (++samples % 30 == 0) {
-        printf("[temp] raw %.2f, %lu/%lu samples dropped (I2C error / out of range), offset %.2f\n",
+        LOG_INFO("temp", "raw %.2f, %lu/%lu samples dropped (I2C error / out of range), offset %.2f",
                (double)raw, (unsigned long)dropped, (unsigned long)samples, (double)PANEL_TEMP_OFFSET);
     }
     if (valid) {
@@ -845,7 +851,8 @@ static void snapshot(ui_view_t *view, uint64_t now)
 static void flush_log(void)
 {
     while (s_log_read != s_log_write) {
-        printf("[panel] %s\n", s_log[s_log_read % LOG_LINES]);
+        const log_entry_t *entry = &s_log[s_log_read % LOG_LINES];
+        log_line((char)entry->level, entry->time_ms, "tfbus", "%s", entry->message);
         s_log_read++;
     }
 }
@@ -867,8 +874,8 @@ static void rs485_stats(uint64_t now)
     for (int i = 0; i < 8; i++) {
         last_rx[i] = s_rx_last[(bytes + i) % 8];
     }
-    printf("[rs485] rx %lu bytes (%lu errors), frames ok %lu bad %lu, polls %lu, tx %lu (queued %u, armed %d), "
-           "addr %u, last rx %02x %02x %02x %02x %02x %02x %02x %02x\n",
+    LOG_INFO("rs485", "rx %lu bytes (%lu errors), frames ok %lu bad %lu, polls %lu, tx %lu (queued %u, armed %d), "
+             "addr %u, last rx %02x %02x %02x %02x %02x %02x %02x %02x",
            (unsigned long)bytes, (unsigned long)s_rx_errs, (unsigned long)s_panel.frames_rx,
            (unsigned long)s_panel.frames_bad, (unsigned long)s_panel.polls, (unsigned long)s_tx_frames,
            (unsigned)s_tx_queue_length, s_tx_armed, s_panel.address, last_rx[0], last_rx[1], last_rx[2], last_rx[3],
@@ -888,7 +895,7 @@ static void scanout_stats(uint64_t now)
     uint32_t late_lines = scanout_late_lines();
     if (late_lines != reported_late_lines) {
         reported_late_lines = late_lines;
-        printf("[scanout] %lu OLED rows composed late since boot\n", (unsigned long)late_lines);
+        LOG_WARNING("scanout", "%lu OLED rows composed late since boot", (unsigned long)late_lines);
     }
 }
 
@@ -917,7 +924,7 @@ static void loop_stats(uint64_t now)
     }
     next_us = now + 5000000;
     if (s_longest_step_us >= LOOP_STALL_REPORT_US) {
-        printf("[loop] longest step in the last 5 s: %s, %lu ms\n", s_longest_step_name,
+        LOG_WARNING("loop", "longest step in the last 5 s: %s, %lu ms", s_longest_step_name,
                (unsigned long)(s_longest_step_us / 1000));
     }
     s_longest_step_us = 0;
@@ -983,14 +990,17 @@ static int64_t buzzer_stop_alarm(alarm_id_t id, void *user_data)
     return 0;
 }
 
-static void on_log(const char *message, void *context)
+static void on_log(panel_log_level_t level, const char *message, void *context)
 {
     (void)context;
     uint32_t write_index = s_log_write;
     if (write_index - s_log_read >= LOG_LINES) {
         return;
     }
-    strncpy(s_log[write_index % LOG_LINES], message, sizeof s_log[0] - 1);
-    s_log[write_index % LOG_LINES][sizeof s_log[0] - 1] = 0;
+    log_entry_t *entry = &s_log[write_index % LOG_LINES];
+    entry->level = level;
+    entry->time_ms = (uint32_t)(time_us_64() / 1000);
+    strncpy(entry->message, message, sizeof entry->message - 1);
+    entry->message[sizeof entry->message - 1] = 0;
     s_log_write = write_index + 1;
 }

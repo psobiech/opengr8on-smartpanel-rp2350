@@ -6,6 +6,7 @@
 #include "f_util.h"
 #include "ff.h"
 #include "hardware/dma.h"
+#include "log.h"
 #include "pico/time.h"
 
 #define ICON_SLOTS     5           // decoded icons in RAM (12.3 KB each): the 4 on screen + 1
@@ -92,7 +93,7 @@ void icons_poll(void)
     }
     uint64_t now = time_us_64();
     if (!s_card_mounted && (now - s_mount_attempt_us < RETRY_US || !mount_card(now))) {
-        printf("[icons] %s: no SD card\n", entry->name);
+        LOG_WARNING("icons", "%s: no SD card", entry->name);
         entry->state = ICON_FAILED;
         entry->failed_us = now;
         return;
@@ -110,10 +111,10 @@ static bool mount_card(uint64_t now)
     FRESULT result = f_mount(&s_filesystem, "0:", 1);
     s_card_mounted = result == FR_OK;
     if (s_card_mounted) {
-        printf("[icons] SD card mounted: button icons from 0:/icons/<name>.png\n");
+        LOG_INFO("icons", "SD card mounted: button icons from 0:/icons/<name>.png");
     } else {
-        printf("[icons] no SD card (%s): buttons show their labels only, retried in %u s\n", FRESULT_str(result),
-               (unsigned)(RETRY_US / 1000000));
+        LOG_WARNING("icons", "no SD card (%s): buttons show their labels only, retried in %u s", FRESULT_str(result),
+                    (unsigned)(RETRY_US / 1000000));
     }
     return s_card_mounted;
 }
@@ -187,14 +188,14 @@ static void load(icon_entry_t *entry, int slot, uint64_t now)
     entry->state = ICON_FAILED; // until it is decoded
     entry->failed_us = now;
     if (!valid_file_name(file_name)) {
-        printf("[icons] \"%s\": not a file name\n", entry->name);
+        LOG_WARNING("icons", "\"%s\": not a file name", entry->name);
         return;
     }
     char path[40];
     snprintf(path, sizeof path, "0:/icons/%s.png", file_name);
     FRESULT result = f_open(&s_file, path, FA_READ);
     if (result != FR_OK) {
-        printf("[icons] %s: %s\n", path, FRESULT_str(result));
+        LOG_WARNING("icons", "%s: %s", path, FRESULT_str(result));
         if (result == FR_NOT_READY || result == FR_DISK_ERR || result == FR_INVALID_DRIVE || result == FR_NOT_ENABLED) {
             f_unmount("0:"); // card gone or failing: mounted again on the next attempt
             s_card_mounted = false;
@@ -208,16 +209,16 @@ static void load(icon_entry_t *entry, int slot, uint64_t now)
     }
     f_close(&s_file);
     if (file_size > sizeof s_work || result != FR_OK || read_length != file_size) {
-        printf("[icons] %s: %s\n", path, file_size > sizeof s_work ? "file too large" : FRESULT_str(result));
+        LOG_WARNING("icons", "%s: %s", path, file_size > sizeof s_work ? "file too large" : FRESULT_str(result));
         return;
     }
     png_icon_t *icon = &s_icons[slot];
     png_icon_result_t decoded = png_icon_decode(s_work, read_length, sizeof s_work, negative, icon);
     if (decoded != PNG_ICON_OK) {
-        printf("[icons] %s: %s\n", path, png_icon_result_text(decoded));
+        LOG_WARNING("icons", "%s: %s", path, png_icon_result_text(decoded));
         return;
     }
-    printf("[icons] %s: %ux%u%s\n", path, icon->width, icon->height, negative ? ", negative" : "");
+    LOG_INFO("icons", "%s: %ux%u%s", path, icon->width, icon->height, negative ? ", negative" : "");
     entry->state = ICON_READY;
     entry->slot = (int8_t)slot;
     s_slot_taken[slot] = true;

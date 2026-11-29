@@ -523,3 +523,9 @@ const char *FRESULT_str(FRESULT result)
     snprintf(text, sizeof text, "FRESULT %d", result);
     return text;
 }
+
+// log.h timestamps: the boot time does not matter here
+uint64_t time_us_64(void)
+{
+    return 0;
+}

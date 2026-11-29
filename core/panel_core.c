@@ -55,7 +55,7 @@ static bool button_held(const panel_t *panel, int button);
 static void request_beep(panel_t *panel, uint16_t frequency_hz, uint16_t duration_ms, uint16_t volume);
 static int oled_text_width(const char *text, int size);
 static void set_oled_pixel(uint8_t *buffer, int x, int y, bool pixel_on);
-static void logf_(panel_t *panel, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+static void logf_(panel_t *panel, panel_log_level_t level, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
 
 // ---------------------------------------------------------------------------------------------
 // Init
@@ -63,7 +63,7 @@ static void logf_(panel_t *panel, const char *fmt, ...) __attribute__((format(pr
 void panel_init(panel_t *panel, uint32_t serial_number)
 {
     void (*transmit)(const uint8_t *, size_t, void *) = panel->transmit;
-    void (*log)(const char *, void *) = panel->log;
+    void (*log)(panel_log_level_t, const char *, void *) = panel->log;
     void *context = panel->context;
     memset(panel, 0, sizeof *panel);
     panel->transmit = transmit;
@@ -237,7 +237,7 @@ static void handle_frame(panel_t *panel, const uint8_t *frame, size_t frame_leng
         switch (type) {
         case 0x07: // RESET
             if (panel->address) {
-                logf_(panel, "RESET: address %u released", panel->address);
+                logf_(panel, PANEL_LOG_INFO, "RESET: address %u released", panel->address);
             }
             panel->address = 0;
             panel->change_queue_length = 0;
@@ -263,7 +263,7 @@ static void handle_frame(panel_t *panel, const uint8_t *frame, size_t frame_leng
                 panel->reported_button_values = 0; // a newly addressed module starts with all Values 0
                 panel->last_poll_us = 0;
                 panel->state_frame_pending = true;
-                logf_(panel, "ADDR_ASSIGN: address %u", panel->address);
+                logf_(panel, PANEL_LOG_INFO, "ADDR_ASSIGN: address %u", panel->address);
                 ack(panel);
             }
             break;
@@ -282,7 +282,7 @@ static void handle_frame(panel_t *panel, const uint8_t *frame, size_t frame_leng
     case 0xf9: // VERSION_QUERY: the real SMART_PANEL_FM_4 does not answer
         return;
     case 0x07: // unicast RESET
-        logf_(panel, "unicast RESET: address %u released", panel->address);
+        logf_(panel, PANEL_LOG_INFO, "unicast RESET: address %u released", panel->address);
         panel->address = 0;
         panel->last_poll_us = 0;
         return;
@@ -311,7 +311,7 @@ static void handle_frame(panel_t *panel, const uint8_t *frame, size_t frame_leng
         break; // sensor / class config: accepted, not used
     default:
         panel->frames_unknown++;
-        logf_(panel, "frame type 0x%02x (%u bytes) not handled", type, (unsigned)frame_length);
+        logf_(panel, PANEL_LOG_WARNING, "frame type 0x%02x (%u bytes) not handled", type, (unsigned)frame_length);
         break;
     }
     ack(panel);
@@ -332,7 +332,7 @@ static void service_discover_reply(panel_t *panel, uint64_t now_us)
                          PANEL_FW_TYPE, PANEL_FW_API_VER, 0};
     reply[10] = xor8(reply, 10);
     panel->discovered++;
-    logf_(panel, "DISCOVER: reported SN %08lx", (unsigned long)serial_number);
+    logf_(panel, PANEL_LOG_INFO, "DISCOVER: reported SN %08lx", (unsigned long)serial_number);
     send(panel, reply, sizeof reply);
 }
 
@@ -471,7 +471,7 @@ static void apply_led(panel_t *panel, uint16_t mask, uint8_t cmd, uint64_t now_u
             panel->led_flash_until_us[button] = now_us + LED_FLASH_US;
             break;
         default:
-            logf_(panel, "LED_CMD unknown cmd 0x%02x mask 0x%04x", cmd, mask);
+            logf_(panel, PANEL_LOG_WARNING, "LED_CMD unknown cmd 0x%02x mask 0x%04x", cmd, mask);
             return;
         }
     }
@@ -483,14 +483,14 @@ static void apply_led(panel_t *panel, uint16_t mask, uint8_t cmd, uint64_t now_u
 static void set_button_mode(panel_t *panel, uint16_t mask, uint8_t mode)
 {
     if (mode > BUTTON_MODE_LOCKED) {
-        logf_(panel, "button config 0x17 mask 0x%04x: unknown mode %u, kept", mask, mode);
+        logf_(panel, PANEL_LOG_WARNING, "button config 0x17 mask 0x%04x: unknown mode %u, kept", mask, mode);
         return;
     }
     for (int button = 0; button < PANEL_BUTTONS; button++) {
         if (!(mask & (1u << button)) || panel->button_mode[button] == mode) {
             continue;
         }
-        logf_(panel, "button %d mode %u -> %u", button, panel->button_mode[button], mode);
+        logf_(panel, PANEL_LOG_INFO, "button %d mode %u -> %u", button, panel->button_mode[button], mode);
         panel->button_mode[button] = mode;
         if (mode == BUTTON_MODE_LOCKED || (mode == BUTTON_MODE_MONOSTABLE && !button_held(panel, button))) {
             set_button_value(panel, button, false); // a bistable ON does not outlive the mode change
@@ -553,7 +553,7 @@ static void tfbus_cmd(panel_t *panel, const uint8_t *data, uint64_t now_us)
         break;
     default:
         panel->frames_unknown++;
-        logf_(panel, "TFBUS_CMD 0x%02x %02x %02x %02x %02x not handled", cmd, args[0], args[1], args[2], args[3]);
+        logf_(panel, PANEL_LOG_WARNING, "TFBUS_CMD 0x%02x %02x %02x %02x %02x not handled", cmd, args[0], args[1], args[2], args[3]);
         break;
     }
 }
@@ -579,7 +579,7 @@ static void display_block(panel_t *panel, const uint8_t *block)
         copy_str(dst, 17, block_data, 16);
         if (strcmp(previous, dst) != 0) {
             panel->version++;
-            logf_(panel, "button %d %s \"%s\"", channel, sub == 0x0a ? "Label" : sub == 0x00 ? "IconA" : "IconB", dst);
+            logf_(panel, PANEL_LOG_INFO, "button %d %s \"%s\"", channel, sub == 0x0a ? "Label" : sub == 0x00 ? "IconA" : "IconB", dst);
         }
     }
 }
@@ -720,7 +720,7 @@ static void push_change(panel_t *panel, int button, bool value)
     }
     if (panel->change_queue_length >= PANEL_CHANGE_QUEUE_SIZE) {
         if (!panel->change_queue_overflow) {
-            logf_(panel, "button change queue full (CLU not polling?), reporting current Values only");
+            logf_(panel, PANEL_LOG_WARNING, "button change queue full (CLU not polling?), reporting current Values only");
         }
         panel->change_queue_overflow = true;
         return;
@@ -915,7 +915,7 @@ static void set_oled_pixel(uint8_t *buffer, int x, int y, bool pixel_on)
 // ---------------------------------------------------------------------------------------------
 // Logging
 // ---------------------------------------------------------------------------------------------
-static void logf_(panel_t *panel, const char *fmt, ...)
+static void logf_(panel_t *panel, panel_log_level_t level, const char *fmt, ...)
 {
     if (!panel->log) {
         return;
@@ -925,5 +925,5 @@ static void logf_(panel_t *panel, const char *fmt, ...)
     va_start(args, fmt);
     vsnprintf(message, sizeof message, fmt, args);
     va_end(args);
-    panel->log(message, panel->context);
+    panel->log(level, message, panel->context);
 }

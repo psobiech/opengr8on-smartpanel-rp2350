@@ -143,13 +143,16 @@ na płytce Waveshare RP2350-Touch-LCD-4. Szczegóły konfiguracji, budowania i p
 
 ## 11. Diagnostyka (USB)
 
+Linie w formacie logu ESP-IDF, jak w ESP32 CLU: `<poziom> (<ms od startu>) <tag>: <treść>`, np.
+`W (3550) tfbus: frame type 0x2a (6 bytes) not handled`; poziomy `I` / `W` / `E`.
+
 - Przy starcie: numer seryjny i linia do OM.LUA.
 - Co 5 s statystyki RS485: bajty, błędy UART, ramki dobre / złe, odpytania, wysłane ramki, adres,
   ostatnie odebrane bajty.
-- Co 30 s surowy odczyt temperatury (`[temp] raw`) — do kalibracji.
-- `[panel]` — adres, DISCOVER, zmiany trybu, etykiety, ikony, nieobsłużone ramki.
-- `[tap]` — każde stuknięcie; `[icons]` — wczytane ikony i błędy; `[scanout]` — wiersze OLED-a
-  złożone za późno; `[loop]` — najdłuższy krok pętli głównej, gdy ≥ 20 ms; `[update]` — aktualizacja
+- Co 30 s surowy odczyt temperatury (`temp: raw`) — do kalibracji.
+- `tfbus:` — adres, DISCOVER, zmiany trybu, etykiety, ikony, nieobsłużone ramki.
+- `tap:` — każde stuknięcie; `icons:` — wczytane ikony i błędy; `scanout:` — wiersze OLED-a
+  złożone za późno; `loop:` — najdłuższy krok pętli głównej, gdy ≥ 20 ms; `update:` — aktualizacja
   z karty SD (postęp, przyczyna odrzucenia, zatwierdzenie).
 
 ## 12. Rozwój

@@ -127,7 +127,7 @@ Brakuje / nie zostało rozpoznane:
 - Pasek stanu z połączeniem z CLU, adresem RS485 i temperaturą.
 - Numer seryjny na ekranie (dopóki CLU nie nada adresu) i na USB, a gotowa linia do OM.LUA na USB
   przy starcie.
-- Diagnostyka na USB: co 5 s, jeśli przyszły nowe bajty, statystyki RS485 (`[rs485] rx … errors,
+- Diagnostyka na USB: co 5 s, jeśli przyszły nowe bajty, statystyki RS485 (`I (…) rs485: rx … errors,
   frames ok/bad, polls, tx, addr, last rx`), co 30 s surowy odczyt temperatury.
 - Podgląd UI i testy bez sprzętu, w tym odtwarzanie prawdziwego zrzutu magistrali.
 
@@ -221,7 +221,7 @@ stuknięć w IMU QMI8658 (akcelerometr 500 Hz, ±8 g; żyroskop wyłączony): sz
 `PANEL_TAP_PEAK_G2`, a potem w ciągu 100 ms spokój poniżej `PANEL_TAP_QUIET_G2`; podwójne
 stuknięcie liczy się jak pojedyncze. Pętla główna
 czyta stan co 20 ms. Dotyk, który przychodzi razem ze stuknięciem budzącym wygaszony ekran, nie
-trafia do CLU. Każde stuknięcie jest wypisywane na USB (`[tap] display woken`). Tak
+trafia do CLU. Każde stuknięcie jest wypisywane na USB (`I (…) tap: display woken`). Tak
 można dobrać czułość: zmniejsz progi, jeśli stuknięcia nie budzą ekranu, albo zwiększ je, jeśli budzi
 go trzaśnięcie drzwiami. Kroków w pokoju IMU nie wykrywa: drgania ściany są poniżej szumu czujnika.
 Obraz przesuwa się też o 1 piksel po obwodzie kwadratu ±2 px (najwyżej co 2 min, 16 pozycji), żeby
@@ -233,7 +233,7 @@ czerni do 2 px, a przy bocznym — sąsiednie piksele tła (w wierszach OLED-a p
 Punktów „OLED-a” nie ma w buforze ramki (313 KB zamiast 461 KB): drugi rdzeń (core1) składa każdy
 wiersz przechodzący przez OLED z jego 1-bitowej zawartości tuż przed wysłaniem go do LCD
 (`src/scanout.c`), więc zmiana treści OLED-a nigdy nie rwie obrazu. Wiersz złożony za późno pokazuje
-przez jedną klatkę starą treść; ich liczba jest wypisywana na USB (`[scanout] … OLED rows composed late`).
+przez jedną klatkę starą treść; ich liczba jest wypisywana na USB (`W (…) scanout: … OLED rows composed late`).
 
 Wyliczane numery seryjne leżą w zakresie `0x0f05f000..0x0f05ffff`, z dala od zakresu, w którym
 widziano prawdziwe panele (`0x0f057bxx`).
@@ -242,7 +242,7 @@ widziano prawdziwe panele (`0x0f057bxx`).
 na sekundę. Odrzucane są nieudane transfery I2C i wartości spoza -30..85 °C; CLU dostaje medianę z
 5 ostatnich poprawnych próbek, obciętą do 0 °C. Układ leży obok RP2350 i podświetlenia LCD, więc
 pokazuje więcej niż temperatura pokoju. Kalibracja: korekta (`PANEL_TEMP_OFFSET`) = temperatura
-pokoju − wartość `[temp] raw` wypisywana na USB co 30 s.
+pokoju − wartość `temp: raw` wypisywana na USB co 30 s.
 
 ### Ikony przycisków
 
@@ -260,7 +260,7 @@ Karta jest montowana przy starcie, a pliki czytane przy pierwszym użyciu ikony 
 pamięci mieści się 5 ikon naraz (wymieniane te dawno niewidoczne). Ikona widoczna na ekranie, której
 nie udało się wczytać (brak karty, brak pliku, błąd odczytu), jest próbowana ponownie co 30 s —
 także montowanie karty (bez karty blokuje pętlę do ~1 s). Zmieniony plik już wczytanej ikony pojawi
-się po restarcie. Na USB: `[icons] 0:/icons/lampa.png: 48x48` albo przyczyna błędu. OLED-a ikony nie
+się po restarcie. Na USB: `I (…) icons: 0:/icons/lampa.png: 48x48` albo przyczyna błędu. OLED-a ikony nie
 zmieniają (widok przycisków na OLED-zie jest pusty).
 
 ### Aktualizacja z karty SD
@@ -285,7 +285,7 @@ cały zapis; panel nie odpowiada CLU do startu nowego firmware.
 Odrzucany jest plik większy niż partycja (2044 KB), plik bez nagłówka obrazu RP2350 (np. `.uf2`)
 oraz cała aktualizacja bez tablicy partycji A/B (zob. [Budowanie](#budowanie)). Nie udało się
 zmienić nazwy pliku (karta tylko do odczytu)? Nowy firmware nie jest uruchamiany. Na USB:
-`[update] …` (przyczyna albo postęp).
+`update: …` (przyczyna albo postęp).
 
 ### Magistrala
 

@@ -33,6 +33,7 @@
 #include "hardware/flash.h"
 #include "hardware/structs/watchdog.h"
 #include "hardware/sync.h"
+#include "log.h"
 #include "pico/bootrom.h"
 
 #define UPDATE_PATH             "0:/smartpanel.bin"
@@ -92,7 +93,7 @@ void firmware_update_from_card(void)
         card_report("%s not renamed (%s): not started", UPDATE_PATH, FRESULT_str(result));
         return;
     }
-    printf("[update] %s installed: rebooting into it (on trial)\n", UPDATE_PATH);
+    LOG_INFO("update", "%s installed: rebooting into it (on trial)", UPDATE_PATH);
     int reboot_result = rom_reboot(REBOOT2_FLAG_REBOOT_TYPE_FLASH_UPDATE | REBOOT2_FLAG_NO_RETURN_ON_SUCCESS,
                                    REBOOT_DELAY_MS, XIP_BASE + target.offset, 0);
     card_report("%s installed, reboot failed (%d): the new firmware starts after a reset", UPDATE_PATH,
@@ -127,14 +128,14 @@ bool firmware_update_on_trial(void)
 void firmware_update_report(void)
 {
     if (s_card_report[0]) {
-        printf("[update] %s\n", s_card_report);
+        LOG_WARNING("update", "%s", s_card_report);
     }
     if (s_buy_result != BOOTROM_OK) {
-        printf("[update] explicit buy failed (%d): the previous firmware starts after a reset\n", s_buy_result);
+        LOG_ERROR("update", "explicit buy failed (%d): the previous firmware starts after a reset", s_buy_result);
     } else if (s_on_trial) {
-        printf("[update] new firmware on trial: kept after it runs for a while\n");
+        LOG_INFO("update", "new firmware on trial: kept after it runs for a while");
     } else if (rom_get_last_boot_type() == BOOT_TYPE_FLASH_UPDATE) {
-        printf("[update] new firmware kept\n");
+        LOG_INFO("update", "new firmware kept");
     }
 }
 
@@ -146,15 +147,15 @@ bool firmware_update_confirm(void)
     boot_info_t boot_info;
     uint32_t flash_update_base = rom_get_boot_info(&boot_info) ? boot_info.reboot_params[0] : 0;
     if (!flash_update_base) {
-        printf("[update] flash update base unknown: the new firmware is not kept\n");
+        LOG_ERROR("update", "flash update base unknown: the new firmware is not kept");
         return false;
     }
-    printf("[update] new firmware proved itself: rebooting to keep it\n");
+    LOG_INFO("update", "new firmware proved itself: rebooting to keep it");
     watchdog_hw->scratch[KEEP_SCRATCH] = KEEP_MARKER;
     int reboot_result = rom_reboot(REBOOT2_FLAG_REBOOT_TYPE_FLASH_UPDATE | REBOOT2_FLAG_NO_RETURN_ON_SUCCESS,
                                    REBOOT_DELAY_MS, flash_update_base, 0);
     watchdog_hw->scratch[KEEP_SCRATCH] = 0;
-    printf("[update] reboot failed (%d): the new firmware is not kept\n", reboot_result);
+    LOG_ERROR("update", "reboot failed (%d): the new firmware is not kept", reboot_result);
     return false;
 }
 
@@ -204,8 +205,8 @@ static bool write_image(const flash_region_t *partition)
         return false;
     }
     uint32_t written_size = ((uint32_t)image_size + FLASH_SECTOR_SIZE - 1) / FLASH_SECTOR_SIZE * FLASH_SECTOR_SIZE;
-    printf("[update] %s: %lu bytes into flash 0x%06lx\n", UPDATE_PATH, (unsigned long)image_size,
-           (unsigned long)partition->offset);
+    LOG_INFO("update", "%s: %lu bytes into flash 0x%06lx", UPDATE_PATH, (unsigned long)image_size,
+             (unsigned long)partition->offset);
     for (uint32_t sector_offset = 0; sector_offset < written_size; sector_offset += FLASH_SECTOR_SIZE) {
         uint32_t expected_length = (uint32_t)image_size - sector_offset;
         if (expected_length > FLASH_SECTOR_SIZE) {

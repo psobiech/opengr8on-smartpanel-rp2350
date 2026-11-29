@@ -55,6 +55,9 @@ typedef enum { OLED_BUTTONS = 0, OLED_FREEDRAW, OLED_TIMEOUT, OLED_GESTURE } ole
 // Swipe direction (finger movement), in PANEL event order: OnGestureUp / Down / Left / Right.
 typedef enum { PANEL_GESTURE_UP = 0, PANEL_GESTURE_DOWN, PANEL_GESTURE_LEFT, PANEL_GESTURE_RIGHT } panel_gesture_t;
 
+// Level of a core log line: the letter the ESP-IDF log prints (the board prints "W (1234) tfbus: ...")
+typedef enum { PANEL_LOG_INFO = 'I', PANEL_LOG_WARNING = 'W' } panel_log_level_t;
+
 typedef struct {
     uint32_t serial_number;
     uint8_t address;              // 0 = not addressed
@@ -119,7 +122,7 @@ typedef struct {
     uint16_t beep_frequency_hz, beep_duration_ms, beep_volume;
     // board callbacks
     void (*transmit)(const uint8_t *frame, size_t frame_length, void *context);
-    void (*log)(const char *message, void *context);
+    void (*log)(panel_log_level_t level, const char *message, void *context);
     void *context;
 } panel_t;
 

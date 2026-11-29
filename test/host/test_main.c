@@ -683,10 +683,10 @@ static void test_log_ring(void)
     for (int i = 0; i < LOG_LINES + 3; i++) {
         char message[200];
         snprintf(message, sizeof message, "line %d %0150d", i, 0); // longer than a ring line
-        on_log(message, NULL);
+        on_log(PANEL_LOG_INFO, message, NULL);
     }
     check("log ring: full after LOG_LINES lines, the rest dropped", s_log_write - s_log_read == LOG_LINES);
-    check("log ring: long lines cut and terminated", strlen(s_log[s_log_read % LOG_LINES]) == sizeof s_log[0] - 1);
+    check("log ring: long lines cut and terminated", strlen(s_log[s_log_read % LOG_LINES].message) == sizeof s_log[0].message - 1);
     flush_log();
     check("log ring: emptied by flush_log", s_log_write == s_log_read);
 }

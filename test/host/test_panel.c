@@ -22,7 +22,7 @@ static void check(const char *name, int condition);
 static void check_tx(const char *name, const char *expected);
 static void tx_reset(void);
 static void on_tx(const uint8_t *frame, size_t frame_length, void *context);
-static void on_log(const char *message, void *context);
+static void on_log(panel_log_level_t level, const char *message, void *context);
 static void frame(panel_t *panel, uint8_t dest, uint8_t type, const uint8_t *payload, size_t payload_length);
 static void bus(panel_t *panel, const char *hex);
 static void idle_bus(panel_t *panel, uint64_t duration_us);
@@ -856,10 +856,10 @@ static void on_tx(const uint8_t *frame, size_t frame_length, void *context)
     }
 }
 
-static void on_log(const char *message, void *context)
+static void on_log(panel_log_level_t level, const char *message, void *context)
 {
     (void)context;
-    printf("     log: %s\n", message);
+    printf("     log: %c %s\n", (char)level, message);
 }
 
 static void frame(panel_t *panel, uint8_t dest, uint8_t type, const uint8_t *payload, size_t payload_length)
