@@ -28,8 +28,14 @@ static void bus(panel_t *panel, const char *hex);
 static void idle_bus(panel_t *panel, uint64_t duration_us);
 static void poll(panel_t *panel, uint8_t address);
 static size_t unhex(uint8_t *out, const char *hex);
+static bool panel_oled_buffer_pixel(const uint8_t *buffer, int x, int y);
 static void test_bus_robustness(void);
 static void test_unicast_frames(void);
+static void test_clu_restart(void);
+static void test_press_across_page_change(void);
+static void test_negative_temperature(void);
+static void test_led_flash_during_flash(void);
+static void test_gesture_text_centred(void);
 static void test_to_ascii(void);
 static void addressed_panel(panel_t *panel);
 
@@ -576,6 +582,11 @@ int main(int argc, char **argv)
 
     test_bus_robustness();
     test_unicast_frames();
+    test_clu_restart();
+    test_press_across_page_change();
+    test_negative_temperature();
+    test_led_flash_during_flash();
+    test_gesture_text_centred();
     test_to_ascii();
 
     check("every frame sent parses on the CLU side", s_tx_unparsable == 0);
@@ -728,6 +739,111 @@ static void test_unicast_frames(void)
     check_tx("unicast RESET: polls no longer answered", "");
 }
 
+// CLU restart: broadcast RESET + ADDR_ASSIGN again. Queued changes from before are dropped, a
+// bistable button that is ON is reported again (the CLU starts from all Values 0).
+static void test_clu_restart(void)
+{
+    static panel_t restart_panel = {.transmit = on_tx, .log = on_log};
+    panel_t *panel = &restart_panel;
+    addressed_panel(panel);
+    frame(panel, 0x12, 0x17, (const uint8_t[]){0x01, 0x00, BUTTON_MODE_BISTABLE}, 3);
+    panel_touch(panel, 0, true, now);
+    panel_touch(panel, 0, false, now);
+    poll(panel, 0x12);
+    panel_touch(panel, 1, true, now); // monostable tap, not polled before the restart
+    panel_touch(panel, 1, false, now);
+
+    tx_reset();
+    bus(panel, "aaff2a7f");
+    check_tx("SEEK while addressed: no reply", "");
+
+    bus(panel, "aaff0752"); // RESET
+    check("RESET: queued changes dropped", panel->change_queue_length == 0);
+    tx_reset();
+    bus(panel, "aaff02797b050f124d"); // ADDR_ASSIGN 0x0f057b79 -> 0x12
+    poll(panel, 0x12);
+    poll(panel, 0x12);
+    check_tx("re-addressed: bistable ON reported again, the dropped tap not",
+             "aa0001ab aa000e01000100000000000000000000a4 aa0001ab ");
+
+    tx_reset();
+    frame(panel, 0x12, 0x16, (const uint8_t[]){0x01, 0x32, 0x01, 0x00}, 4); // light sensor, 5000 ms
+    check("light Sensitivity: temperature period kept", panel->temperature_period_ms == 1000);
+    check_tx("light Sensitivity: ACK", "aa0001ab ");
+}
+
+// A press keeps its button when the page changes under the finger: the release goes to it.
+static void test_press_across_page_change(void)
+{
+    static panel_t page_panel = {.transmit = on_tx, .log = on_log};
+    panel_t *panel = &page_panel;
+    addressed_panel(panel);
+    panel_touch(panel, 0, true, now); // page 1 slot 0 = button 0
+    uint8_t next_page[22] = {0x17};
+    frame(panel, 0x12, 0x31, next_page, sizeof next_page); // SetNextPage
+    check("page changed while held", panel->page == 2 && panel_slot_button(panel, 0) == 4);
+    panel_touch(panel, 0, false, now);
+    check("release after the page change: button 0 released, button 4 untouched", panel->button_values == 0);
+    tx_reset();
+    poll(panel, 0x12);
+    poll(panel, 0x12);
+    poll(panel, 0x12);
+    check_tx("button 0 Value 1, then 0", "aa000e01000100000000000000000000a4 aa000e01000000000000000000000000a5 aa0001ab ");
+}
+
+// Temperature in 0.1 C, two's complement LE16.
+static void test_negative_temperature(void)
+{
+    static panel_t cold_panel = {.transmit = on_tx, .log = on_log};
+    panel_t *panel = &cold_panel;
+    addressed_panel(panel);
+    panel_set_temp(panel, -5.3f);
+    tx_reset();
+    poll(panel, 0x12);
+    check_tx("-5.3 C: cb ff", "aa000e00000000cbff0000000000000090 ");
+}
+
+// ShowOK during a ShowError flash: after the flash the LED goes back to the state before both.
+static void test_led_flash_during_flash(void)
+{
+    static panel_t led_panel = {.transmit = on_tx, .log = on_log};
+    panel_t *panel = &led_panel;
+    addressed_panel(panel);
+    frame(panel, 0x12, 0x18, (const uint8_t[]){0x01, 0x00, LED_RED}, 3);
+    frame(panel, 0x12, 0x18, (const uint8_t[]){0x01, 0x00, LED_SHOW_ERROR}, 3);
+    check("ShowError flashes red", panel->led[0] == LEDS_FLASH_RED &&
+                                       (panel_slot_led(panel, 0, now) == LEDS_RED || panel_slot_led(panel, 0, now) == LEDS_OFF));
+    now += 500000;
+    frame(panel, 0x12, 0x18, (const uint8_t[]){0x01, 0x00, LED_SHOW_OK}, 3);
+    check("ShowOK during ShowError: flashes green", panel->led[0] == LEDS_FLASH_GREEN);
+    now += 2100000;
+    panel_tick(panel, now);
+    check("both flashes over: red again", panel_slot_led(panel, 0, now) == LEDS_RED);
+}
+
+// Gesture icon text centred by its drawn width: a Polish letter is one glyph, not two bytes.
+static void test_gesture_text_centred(void)
+{
+    static panel_t gesture_panel = {.transmit = on_tx, .log = on_log};
+    panel_t *panel = &gesture_panel;
+    addressed_panel(panel);
+    uint8_t icon_up[22] = {0x00, 0x04, 'G', 0xc3, 0xb3, 'r', 'a'}; // GestureIconUp "Góra"
+    frame(panel, 0x12, 0x30, icon_up, sizeof icon_up);
+    panel_gesture(panel, PANEL_GESTURE_UP, now);
+    static uint8_t expected[OLED_W * OLED_H / 8];
+    panel_oled_text(expected, 64 - 4 * 12 / 2, 24, 2, "Gora");
+    check("\"Góra\" centred as 4 glyphs", memcmp(panel->oled_shown, expected, sizeof expected) == 0);
+
+    uint8_t icon_down[22] = {0x00, 0x05}; // GestureIconDown: 8 Polish letters (16 bytes) + "ab"
+    memcpy(icon_down + 2, "\xc5\x81\xc3\xb3\xc5\x81\xc3\xb3\xc5\x81\xc3\xb3\xc5\x81\xc3\xb3", 16);
+    frame(panel, 0x12, 0x30, icon_down, sizeof icon_down);
+    panel_tick(panel, now + 2000000);
+    panel_gesture(panel, PANEL_GESTURE_DOWN, now + 2000000);
+    static uint8_t expected_long[OLED_W * OLED_H / 8];
+    panel_oled_text(expected_long, 64 - 8 * 12 / 2, 24, 2, "LoLoLoLo");
+    check("16-byte UTF-8 gesture name: all 8 glyphs, centred", memcmp(panel->oled_shown, expected_long, sizeof expected_long) == 0);
+}
+
 static void test_to_ascii(void)
 {
     char ascii[32];
@@ -753,7 +869,11 @@ static void test_to_ascii(void)
     static uint8_t clipped[OLED_W * OLED_H / 8];
     panel_oled_text(clipped, OLED_W - 3, OLED_H - 3, 3, "WWWW");
     panel_oled_text(clipped, -20, -20, 3, "WWWW");
-    check("text past the OLED edges is clipped", true);
+    // 'W' = 7f 20 18 20 7f. Bottom-right at size 3: column 0 row 0 lights (125..127, 61..63). Top-left,
+    // 20 px off both edges: row 6 (y -2..0) of the 2nd 'W' lights column 0 (x -2..0), not column 1 (x 1..3)
+    check("text past the OLED edges is clipped, the visible part drawn",
+          panel_oled_buffer_pixel(clipped, OLED_W - 1, OLED_H - 1) && panel_oled_buffer_pixel(clipped, 0, 0) &&
+              !panel_oled_buffer_pixel(clipped, 1, 0));
 }
 
 // Fresh panel at address 0x12, polled by the CLU.
@@ -912,4 +1032,10 @@ static size_t unhex(uint8_t *out, const char *hex)
         out[count++] = (uint8_t)byte_value;
     }
     return count;
+}
+
+// Pixel of a 1 bpp OLED buffer (row-major, MSB = leftmost), like panel_oled_pixel
+static bool panel_oled_buffer_pixel(const uint8_t *buffer, int x, int y)
+{
+    return (buffer[y * (OLED_W / 8) + x / 8] >> (7 - (x & 7))) & 1;
 }
