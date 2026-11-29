@@ -677,10 +677,10 @@ static void show_page(panel_t *panel, int page)
 static void show_gesture(panel_t *panel, panel_gesture_t gesture, uint64_t now_us)
 {
     static const char *const k_gesture_names[4] = {"Up", "Down", "Left", "Right"};
-    char text[17];
-    snprintf(text, sizeof text, "%s", panel->gesture_icon[gesture][0] ? panel->gesture_icon[gesture]
-                                                                       : k_gesture_names[gesture]);
-    text[10] = 0; // 10 chars fit the width at size 2
+    // converted first, so the cut and the centring count glyphs, not UTF-8 bytes
+    char text[11]; // 10 chars fit the width at size 2
+    panel_to_ascii(text, sizeof text, panel->gesture_icon[gesture][0] ? panel->gesture_icon[gesture]
+                                                                      : k_gesture_names[gesture]);
     memset(panel->oled_shown, 0, sizeof panel->oled_shown);
     panel_oled_text(panel->oled_shown, 64 - oled_text_width(text, 2) / 2, 24, 2, text);
     panel->oled_mode = OLED_GESTURE;
