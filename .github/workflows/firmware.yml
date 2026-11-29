@@ -1,7 +1,9 @@
-# Prebuilt firmware for the Waveshare RP2350-Touch-LCD-4 (smartpanel.uf2, plus .elf/.bin), built
+# Prebuilt firmware for the Waveshare RP2350-Touch-LCD-4 (smartpanel.uf2, plus .elf, .bin for the SD
+# card update and partition_table.uf2 with the A/B partitions), built
 # with the Pico SDK version the project is developed on (README, "Budowanie"), and the host tests
 # (test/host). Two variants: with screen blanking (PANEL_DISPLAY_BLANK=ON, the default) and without
-# it (-noblank: the sleeping display stays dimmed). Tag v*: GitHub release with both .uf2 images.
+# it (-noblank: the sleeping display stays dimmed). Tag v*: GitHub release with both .uf2 images,
+# both .bin images and partition_table.uf2.
 name: Firmware
 
 on:
@@ -64,7 +66,7 @@ jobs:
           set -euo pipefail
           out="dist/${{ matrix.variant.name }}"
           mkdir -p "$out"
-          cp build/smartpanel.uf2 build/smartpanel.elf build/smartpanel.bin "$out/"
+          cp build/smartpanel.uf2 build/smartpanel.elf build/smartpanel.bin build/partition_table.uf2 "$out/"
           git describe --tags --always --dirty > "$out/VERSION"
           ls -l "$out"
 
@@ -128,7 +130,8 @@ jobs:
           pattern: opengr8on-smartpanel-rp2350*
           path: firmware # one directory per variant (artifact name)
 
-      # opengr8on-smartpanel-rp2350-<tag>.uf2 / .zip, and -<tag>-noblank for the variant without blanking
+      # opengr8on-smartpanel-rp2350-<tag>.uf2 / .bin / .zip, and -<tag>-noblank for the variant without
+      # blanking; partition_table.uf2 does not depend on the variant, so it is published once
       - name: Assets
         run: |
           set -euo pipefail
@@ -138,6 +141,8 @@ jobs:
             variant="$(basename "$variant_dir")"
             suffix="${variant#opengr8on-smartpanel-rp2350}"
             cp "$variant_dir/smartpanel.uf2" "assets/opengr8on-smartpanel-rp2350-${tag}${suffix}.uf2"
+            cp "$variant_dir/smartpanel.bin" "assets/opengr8on-smartpanel-rp2350-${tag}${suffix}.bin"
+            cp "$variant_dir/partition_table.uf2" "assets/opengr8on-smartpanel-rp2350-${tag}-partition_table.uf2"
             (cd "$variant_dir" && zip -qr "$GITHUB_WORKSPACE/assets/opengr8on-smartpanel-rp2350-${tag}${suffix}.zip" .)
           done
           ls -l assets

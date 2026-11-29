@@ -167,6 +167,12 @@ cmake --build build -j
 Wynik: `build/smartpanel.uf2`, `build/smartpanel.bin` (do aktualizacji z karty SD) i
 `build/partition_table.uf2` (tablica partycji A/B).
 
+Gotowe pliki są też w [wydaniach](https://github.com/psobiech/opengr8on-smartpanel-rp2350/releases)
+(budowane przez CI z tagów `v*`): `opengr8on-smartpanel-rp2350-<tag>.uf2` i `.bin` odpowiadają
+`smartpanel.uf2` i `smartpanel.bin`, wariant `-noblank` jest zbudowany z `-DPANEL_DISPLAY_BLANK=OFF`,
+a `opengr8on-smartpanel-rp2350-<tag>-partition_table.uf2` to `partition_table.uf2` (wspólny dla obu
+wariantów). Archiwum `.zip` zawiera też `.elf` i `VERSION`.
+
 Wgrywanie: przytrzymaj **BOOT**, podłącz USB i skopiuj plik na dysk RP2350, który się pojawi.
 
 - **Bez aktualizacji z karty SD** wystarczy sam `build/smartpanel.uf2` (firmware działa od początku
@@ -259,8 +265,9 @@ zmieniają (widok przycisków na OLED-zie jest pusty).
 
 ### Aktualizacja z karty SD
 
-Skopiuj `build/smartpanel.bin` do głównego katalogu karty SD jako `smartpanel.bin` i uruchom
-panel ponownie. Przy starcie, zanim ruszy wyświetlacz, firmware:
+Skopiuj `build/smartpanel.bin` (albo `opengr8on-smartpanel-rp2350-<tag>.bin` z wydania) do
+głównego katalogu karty SD jako `smartpanel.bin` i uruchom panel ponownie. Przy starcie, zanim
+ruszy wyświetlacz, firmware:
 
 1. zapisuje plik do partycji (A albo B), z której nie działa (kilka sekund),
 2. zmienia nazwę pliku na `smartpanel.bin.done` (instalacja tylko raz),
