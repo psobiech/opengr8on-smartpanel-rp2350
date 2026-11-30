@@ -15,8 +15,11 @@ pcb_w      = 74.5;
 pcb_h      = 76.5;
 hole_dx    = 66.5;     // PCB mounting hole pitch
 hole_dy    = 68.5;
-hole_d     = 1.5;      // PCB hole (M2.5)
-module_t   = 5;         // glass + PCB stack thickness (verify with calipers)
+hole_d     = 1.5;      // PCB hole (M2 tapped standoff)
+pcb_screw_cl   = 2.4;  // M2 clearance through back plate posts
+pcb_head_d     = 4.4;  // M2 head counterbore on the wall side of the back plate
+pcb_head_depth = 2;
+module_t   = 4;         // glass + PCB stack thickness (verify with calipers)
 module_d   = 16;        // total module depth incl. terminal block
 comp_h     = module_d - module_t;  // parts above PCB back
 term_w     = 41;        // terminal block width
@@ -24,7 +27,10 @@ term_cx    = 0.6;       // terminal centre offset from PCB centre
 usb_y      = -10.5;        // USB-C centre vs PCB centre
 usb_w      = 14;
 usb_h      = 7;
-usb_z_off  = 5;       // USB-C centre above PCB back face
+usb_z_off  = 6;       // USB-C centre above PCB back face
+btn_y      = [21.9, 14.7];  // RST, BOOT side buttons (left edge) centre vs PCB centre, 7.21 pitch
+btn_z_off  = 7;     // side buttons sit at about the USB-C centre height
+btn_hole_d = 2;           // needle hole
 
 // ---- enclosure (mm) ----
 clr        = 0.3;       // fit clearance
@@ -87,6 +93,12 @@ module shell() {
         // USB-C on left wall
         translate([-outer/2 + wall/2, usb_y, front_t + module_t + usb_z_off])
             cube([wall + 4, usb_w + 1, usb_h + 1], center = true);
+        // RST / BOOT needle holes on left wall, countersunk outside to guide the needle
+        for (y = btn_y)
+            translate([-outer/2, y, front_t + module_t + btn_z_off]) rotate([0, 90, 0]) {
+                translate([0, 0, -eps]) cylinder(d = btn_hole_d, h = wall + 2*eps);
+                translate([0, 0, -eps]) cylinder(d1 = btn_hole_d + 2, d2 = btn_hole_d, h = 1 + eps);
+            }
     }
 }
 
@@ -94,13 +106,17 @@ module back_plate() {
     difference() {
         union() {
             linear_extrude(back_t) rsq(plate_w, plate_w, glass_r);
-            // PCB hold-down posts with locating pins
+            // PCB hold-down posts
             for (sx = [-1, 1], sy = [-1, 1])
-                translate([sx*hole_dx/2, sy*hole_dy/2, back_t]) {
+                translate([sx*hole_dx/2, sy*hole_dy/2, back_t])
                     cylinder(d = 6, h = post_h);
-                    cylinder(d = hole_d - 0.3, h = post_h + 1.5);
-                }
         }
+        // M2 screws from the wall side through the posts into the PCB standoffs
+        for (sx = [-1, 1], sy = [-1, 1])
+            translate([sx*hole_dx/2, sy*hole_dy/2, -eps]) {
+                cylinder(d = pcb_screw_cl, h = back_t + post_h + 2*eps);
+                cylinder(d = pcb_head_d, h = pcb_head_depth + eps);
+            }
         // cable passage
         translate([0, 0, -eps]) cylinder(d = cable_d, h = back_t + 2*eps);
         // M4 slots for the Ø60 box, at 0° and 90° so the box orientation does not matter
