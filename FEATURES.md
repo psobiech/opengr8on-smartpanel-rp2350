@@ -78,6 +78,9 @@ na płytce Waveshare RP2350-Touch-LCD-4. Szczegóły konfiguracji, budowania i p
   dalej.
 - **Budzenie**: dotyk, **stuknięcie w szybkę lub obudowę** albo `SwitchOnDisplay` z CLU →
   `OnDisplayOn`, potem `OnProximityDetect`; od razu pełna jasność, z wygaszenia ~120 ms.
+- **Polecenia LED i ekranu z CLU budzą ekran** (także wygaszony): diody przycisków (w tym ShowOK /
+  ShowError), PrintText, ClearScreen, Draw / DisplayContent, zmiana strony, zmiana etykiety lub
+  ikony przycisku → `OnDisplayOn` (bez `OnProximityDetect`).
 - **Dotyk budzący wygaszony ekran nie trafia do CLU** (nie widać, czego się dotyka).
 - **Ochrona LCD przed utrwaleniem obrazu**: przy przyciemnieniu i wygaszeniu obraz przesuwa się
   o 1 px po kwadracie ±2 px (najwyżej co 2 min); nigdy przy pełnej jasności.

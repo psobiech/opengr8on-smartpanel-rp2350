@@ -36,6 +36,7 @@ static void test_press_across_page_change(void);
 static void test_button_hold(void);
 static void test_negative_temperature(void);
 static void test_led_flash_during_flash(void);
+static void test_display_commands_wake(void);
 static void test_gesture_text_centred(void);
 static void test_to_ascii(void);
 static void addressed_panel(panel_t *panel);
@@ -209,7 +210,8 @@ int main(int argc, char **argv)
     tx_reset();
     poll(panel, 0x12);
     check_tx("ProximityTimeout 1000 ms from the CLU: asleep after 1 s", "aa000e0000000000000000000080000024 ");
-    // the display stays asleep (and reported) for the tests below: panel_touch() does not wake it
+    // the display stays asleep (and reported) for the tests below: panel_touch() does not wake it,
+    // the CLU init sequence does (SetPageNr)
 
     // ---- status: sensor frame (temperature in 0.1 C at bytes 7-8) on change, bare ACK otherwise ----
     panel_set_temp(panel, 23.20f);
@@ -275,6 +277,14 @@ int main(int argc, char **argv)
     check("ProximityTimeout 5000 / buzzer on from init", panel->proximity_timeout_ms == 5000 && panel->buzzer_on);
     // init's LED_CMD 18 00 00 02 has mask 0x0000 (LED_CMD byte 0 is a button mask, docs: btn4 = 0x08)
     check("LED_CMD from init with empty mask: no LED change", panel->led[0] == LEDS_OFF);
+    tx_reset();
+    poll(panel, 0x12);
+    check_tx("real CLU init: SetPageNr 1 wakes the display (OnDisplayOn)", "aa000e0100000000000000000080000025 ");
+    idle_bus(panel, 5000000);
+    tx_reset();
+    poll(panel, 0x12);
+    check_tx("then asleep again after ProximityTimeout", "aa000e0000000000000000000080000024 ");
+    // the display stays asleep for the tests below until the page commands wake it
 
     // ---- framing: back-to-back frames, split bytes, foreign traffic, garbage ----
     tx_reset();
@@ -588,6 +598,7 @@ int main(int argc, char **argv)
     test_button_hold();
     test_negative_temperature();
     test_led_flash_during_flash();
+    test_display_commands_wake();
     test_gesture_text_centred();
     test_to_ascii();
 
@@ -882,6 +893,66 @@ static void test_led_flash_during_flash(void)
     now += 2100000;
     panel_tick(panel, now);
     check("both flashes over: red again", panel_slot_led(panel, 0, now) == LEDS_RED);
+}
+
+// LED and display commands from the CLU wake a sleeping display like SwitchOnDisplay (OnDisplayOn,
+// no OnProximityDetect); settings, gesture icons and commands that change nothing do not.
+static void test_display_commands_wake(void)
+{
+    static panel_t wake_panel = {.transmit = on_tx, .log = on_log};
+    panel_t *panel = &wake_panel;
+    addressed_panel(panel);
+    static const struct {
+        const char *name;
+        uint8_t type;
+        uint8_t payload[22];
+        size_t payload_length;
+        bool wakes;
+    } k_commands[] = {
+        {"LED_CMD green", 0x18, {0x01, 0x00, LED_GREEN}, 3, true},
+        {"LED_CMD ShowOK", 0x18, {0x01, 0x00, LED_SHOW_OK}, 3, true},
+        {"LED_CMD ShowError", 0x18, {0x01, 0x00, LED_SHOW_ERROR}, 3, true},
+        {"LED_CMD empty mask", 0x18, {0x00, 0x00, LED_GREEN}, 3, false},
+        {"LED_CMD unknown command", 0x18, {0x01, 0x00, 0x55}, 3, false},
+        {"PrintText", 0x31, {0x0a, 0, 0, 1, 'X'}, 22, true},
+        {"Draw", 0x31, {0x19}, 22, true},
+        {"DisplayContent", 0x31, {0x09}, 22, true},
+        {"ClearScreen", 0x31, {0x04}, 22, true},
+        {"SetNextPage", 0x31, {0x17}, 22, true},
+        {"SetPrevPage", 0x31, {0x18}, 22, true},
+        {"SetPageNr 2", 0x31, {0x10, 2}, 22, true},
+        {"PageNr 0 (init pass 2)", 0x31, {0x10, 0}, 22, false},
+        {"SetLabel", 0x30, {0x00, 0x0a, 'a'}, 22, true},
+        {"SetLabel unchanged", 0x30, {0x00, 0x0a, 'a'}, 22, false},
+        {"IconA", 0x30, {0x00, 0x00, 'x'}, 22, true},
+        {"IconB", 0x30, {0x00, 0x01, 'y'}, 22, true},
+        {"GestureIconUp", 0x30, {0x00, 0x04, 'u'}, 22, false},
+        {"BuzzerValue", 0x31, {0x0c, 1}, 22, false},
+        {"GestureDisplayMode", 0x31, {0x16, 1}, 22, false},
+        {"BUZZER_BEEP", 0x31, {0x0f, 0xe8, 0x03, 100, 0, 8, 0}, 22, false},
+    };
+    for (size_t i = 0; i < sizeof k_commands / sizeof k_commands[0]; i++) {
+        panel->display_on = false;
+        panel->reported_display_on = false;
+        frame(panel, 0x12, k_commands[i].type, k_commands[i].payload, k_commands[i].payload_length);
+        char name[64];
+        snprintf(name, sizeof name, "%s: %s", k_commands[i].name,
+                 k_commands[i].wakes ? "wakes the display" : "display kept asleep");
+        check(name, panel->display_on == k_commands[i].wakes);
+    }
+
+    panel->display_on = false;
+    panel->reported_display_on = false;
+    frame(panel, 0x12, 0x18, (const uint8_t[]){0x02, 0x00, LED_RED}, 3);
+    uint64_t woken_us = panel->display_activity_us;
+    tx_reset();
+    poll(panel, 0x12);
+    poll(panel, 0x12);
+    check_tx("woken by LED_CMD: OnDisplayOn, no OnProximityDetect", "aa000e0100000000000000000080000025 aa0001ab ");
+    panel_tick(panel, woken_us + 4990000);
+    check("woken by LED_CMD: awake until ProximityTimeout", panel->display_on);
+    panel_tick(panel, woken_us + 5000000);
+    check("woken by LED_CMD: asleep after ProximityTimeout", !panel->display_on);
 }
 
 // Gesture icon text centred by its drawn width: a Polish letter is one glyph, not two bytes.

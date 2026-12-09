@@ -107,7 +107,7 @@ typedef struct {
     // display sleep (the board blanks or dims it); OnDisplayOn / OnDisplayOff go to the CLU
     bool display_on;
     bool reported_display_on;     // display state as last sent in a display record
-    uint64_t display_activity_us; // last touch / SwitchOnDisplay
+    uint64_t display_activity_us; // last touch / SwitchOnDisplay / LED or display command
     uint8_t gesture_display_mode; // 0: gestures are not shown on the OLED
     char gesture_icon[4][17];     // PANEL GestureIcon* per panel_gesture_t (empty: the direction name)
     uint64_t gesture_shown_until_us; // OLED_GESTURE: back to the buttons at this time
