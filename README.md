@@ -1,5 +1,7 @@
 # opengr8on-smartpanel-rp2350 — emulator Grenton SMART_PANEL_FM_4
 
+Wersja na ESP32 / ESP32 version: [opengr8on-smartpanel-esp32](https://github.com/psobiech/opengr8on-smartpanel-esp32)
+
 > **Uwaga / Note:** Dokumentacja, opisy protokołów i zachowanie firmware w tym repozytorium mogą
 > zawierać błędy, nieścisłości lub domysły. Nie gwarantujemy ich dokładności ani kompletności.
 > Oprogramowanie jest dostarczane bez żadnej gwarancji — zob. [Zastrzeżenie prawne](#zastrzeżenie-prawne).
