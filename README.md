@@ -93,8 +93,11 @@ Brakuje / nie zostało rozpoznane:
   PrintFloat przychodzi jako zwykły PrintText (`0x0a`).
 - **Zbliżenie, wygaszanie ekranu i czujnik światła** — płytka nie ma czujnika zbliżeniowego ani
   światła. Wygaszanie liczy `ProximityTimeout` od ostatniego dotyku lub stuknięcia (prawdziwy panel:
-  od ostatniego wykrycia zbliżenia); dotyk, stuknięcie w panel (IMU) lub `SwitchOnDisplay` (TFBUS_CMD
-  `0x00`) budzi ekran. Panel wysyła
+  od ostatniego wykrycia zbliżenia); dotyk, stuknięcie w panel (IMU), `SwitchOnDisplay` (TFBUS_CMD
+  `0x00`) albo polecenie LED lub ekranu z CLU (LED_CMD z niepustą maską, PrintText, ClearScreen,
+  Draw / DisplayContent, SetNextPage / SetPrevPage / SetPageNr, zmiana etykiety lub ikony
+  przycisku) budzi ekran, także wygaszony, i liczy `ProximityTimeout` od nowa; ustawienia i ikony
+  gestów nie budzą. Sekwencja inicjalizacji CLU (`SetPageNr 1`) też budzi ekran. Panel wysyła
   rekord ekranu (`80`, bajt 3: `01` OnDisplayOn / `00` OnDisplayOff) w formacie, który dekoduje
   sterownik CLU ESP32; dotyk lub stuknięcie budzące ekran wysyła potem jeszcze flagę zbliżenia (`01`,
   OnProximityDetect), jak prawdziwy panel po wybudzeniu. Gesty to przesunięcia palcem

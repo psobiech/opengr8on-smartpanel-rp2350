@@ -43,7 +43,7 @@ static void tfbus_cmd(panel_t *panel, const uint8_t *data, uint64_t now_us);
 static void step_page(panel_t *panel, int direction);
 static void show_page(panel_t *panel, int page);
 static void show_gesture(panel_t *panel, panel_gesture_t gesture, uint64_t now_us);
-static void display_block(panel_t *panel, const uint8_t *block);
+static void display_block(panel_t *panel, const uint8_t *block, uint64_t now_us);
 static void copy_str(char *dst, size_t cap, const uint8_t *src, size_t max_length);
 static void ack(panel_t *panel);
 static void send(panel_t *panel, const uint8_t *frame, size_t frame_length);
@@ -295,7 +295,7 @@ static void handle_frame(panel_t *panel, const uint8_t *frame, size_t frame_leng
         tfbus_cmd(panel, frame + 3, now_us);
         break;
     case 0x30:
-        display_block(panel, frame + 3);
+        display_block(panel, frame + 3, now_us);
         break;
     case 0x17: // PANEL_BUTTON class config mask_lo mask_hi mode
         set_button_mode(panel, (uint16_t)(frame[3] | frame[4] << 8), frame[5]);
@@ -444,7 +444,8 @@ bool panel_display_touch(panel_t *panel, uint64_t now_us)
     return !was_on;
 }
 
-// Touch / SwitchOnDisplay: the display is on, the ProximityTimeout countdown starts again.
+// Touch / SwitchOnDisplay / an LED or display command from the CLU: the display is on, the
+// ProximityTimeout countdown starts again.
 static void display_wake(panel_t *panel, uint64_t now_us)
 {
     panel->display_activity_us = now_us;
@@ -478,6 +479,9 @@ static void apply_led(panel_t *panel, uint16_t mask, uint8_t cmd, uint64_t now_u
         }
     }
     panel->version++;
+    if (mask) { // init's LED_CMD with an empty mask changes no LED
+        display_wake(panel, now_us);
+    }
 }
 
 // PANEL_BUTTON Mode for the buttons in mask. Logged on change, so a real-CLU session shows
@@ -500,6 +504,8 @@ static void set_button_mode(panel_t *panel, uint16_t mask, uint8_t mode)
     }
 }
 
+// The display commands (drawing, page changes) wake a sleeping display, like SwitchOnDisplay; the
+// settings do not.
 static void tfbus_cmd(panel_t *panel, const uint8_t *data, uint64_t now_us)
 {
     uint8_t cmd = data[0];
@@ -514,6 +520,7 @@ static void tfbus_cmd(panel_t *panel, const uint8_t *data, uint64_t now_us)
             panel->draw_deadline_us = now_us + DRAW_TIMEOUT_US;
         }
         panel->draw_pending = true;
+        display_wake(panel, now_us);
         break;
     }
     case 0x04: // ClearScreen: only this blanks the draw buffer; a shown freedraw screen goes blank too
@@ -522,6 +529,7 @@ static void tfbus_cmd(panel_t *panel, const uint8_t *data, uint64_t now_us)
             memset(panel->oled_shown, 0, sizeof panel->oled_shown);
             panel->version++;
         }
+        display_wake(panel, now_us);
         break;
     case 0x09: // DisplayContent (ESP32 CLU driver)
     case 0x19: // Draw: show the draw buffer; it is kept, so later texts add to it
@@ -529,6 +537,7 @@ static void tfbus_cmd(panel_t *panel, const uint8_t *data, uint64_t now_us)
         panel->draw_pending = false;
         panel->oled_mode = OLED_FREEDRAW;
         panel->version++;
+        display_wake(panel, now_us);
         break;
     case 0x0f: // BUZZER_BEEP freq dur vol (u16 LE)
         request_beep(panel, (uint16_t)(args[0] | args[1] << 8), (uint16_t)(args[2] | args[3] << 8),
@@ -546,10 +555,11 @@ static void tfbus_cmd(panel_t *panel, const uint8_t *data, uint64_t now_us)
     case 0x10:
         if (args[0] >= 1 && args[0] <= PANEL_PAGES) {
             show_page(panel, args[0]);
+            display_wake(panel, now_us);
         }
         break;
-    case 0x17: step_page(panel, +1); break;
-    case 0x18: step_page(panel, -1); break;
+    case 0x17: step_page(panel, +1); display_wake(panel, now_us); break;
+    case 0x18: step_page(panel, -1); display_wake(panel, now_us); break;
     case 0x01: case 0x0d: case 0x0e: case 0x11:                         // sens / gesture / page modes
     case 0x12: case 0x1a:                                                // page / button config (undecoded)
         break;
@@ -563,7 +573,8 @@ static void tfbus_cmd(panel_t *panel, const uint8_t *data, uint64_t now_us)
 // DISPLAY_BLOCK (0x30): chan sub data[20]. Button config: chan = button, sub 0x00 / 0x01 / 0x0a
 // (IconA / IconB guessed from the init order, Label confirmed). chan 0 sub 2..5 = PANEL gesture
 // icons. The button icons are drawn by the board on the button (panel_slot_icon), not on the OLED.
-static void display_block(panel_t *panel, const uint8_t *block)
+// A changed label or icon wakes a sleeping display; a gesture icon is not shown until a gesture.
+static void display_block(panel_t *panel, const uint8_t *block, uint64_t now_us)
 {
     uint8_t channel = block[0], sub = block[1];
     const uint8_t *block_data = block + 2;
@@ -581,6 +592,7 @@ static void display_block(panel_t *panel, const uint8_t *block)
         copy_str(dst, 17, block_data, 16);
         if (strcmp(previous, dst) != 0) {
             panel->version++;
+            display_wake(panel, now_us);
             logf_(panel, PANEL_LOG_INFO, "button %d %s \"%s\"", channel, sub == 0x0a ? "Label" : sub == 0x00 ? "IconA" : "IconB", dst);
         }
     }

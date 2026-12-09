@@ -565,7 +565,8 @@ static void touch_poll(bsp_touch_interface_t *touch, uint64_t now)
 
 // ---------------------------------------------------------------------------------------------
 // Display sleep (LCD image retention). The core puts the display to sleep after ProximityTimeout
-// without a touch (OnDisplayOff) and wakes it on a touch or SwitchOnDisplay (OnDisplayOn; a touch
+// without a touch (OnDisplayOff) and wakes it on a touch, SwitchOnDisplay or an LED / display
+// command from the CLU (OnDisplayOn; a touch
 // also sends OnProximityDetect: the real panel counts from the last proximity detection, this
 // board has only touch). The board shows the sleep in steps:
 //   - the backlight fades from PANEL_DISPLAY_BRIGHTNESS to PANEL_DISPLAY_DIM_BRIGHTNESS in DISPLAY_FADE_US;
