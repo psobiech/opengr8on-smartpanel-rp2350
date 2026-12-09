@@ -58,6 +58,14 @@
 #ifndef PANEL_TOUCH_LEAVE_LEVEL
 #define PANEL_TOUCH_LEAVE_LEVEL 40
 #endif
+// Palm (CMake options PANEL_PALM_SIZE / PANEL_PALM_CONTACTS, see touch_poll): a contact at least
+// this large (the GT911's size units), or this many contacts at once (0: never).
+#ifndef PANEL_PALM_SIZE
+#define PANEL_PALM_SIZE 165
+#endif
+#ifndef PANEL_PALM_CONTACTS
+#define PANEL_PALM_CONTACTS 3
+#endif
 _Static_assert(0 < PANEL_TOUCH_LEAVE_LEVEL && PANEL_TOUCH_LEAVE_LEVEL < PANEL_TOUCH_LEVEL && PANEL_TOUCH_LEVEL <= 255,
                "0 < PANEL_TOUCH_LEAVE_LEVEL < PANEL_TOUCH_LEVEL <= 255");
 
@@ -156,7 +164,7 @@ static uint64_t s_asleep_since_us;
 static bool s_display_blank;      // backlight off, ST7701 Display Off + Sleep In
 static uint64_t s_blank_since_us; // ST7701 Sleep In sent
 static bool s_scanout_stopped;    // RGB scan-out (PIO + DMA) stopped while blank
-static bool s_wake_touch;         // the touch (or the tap) that woke a blank display: not passed to the panel
+static bool s_swallowing_touch;   // the touch (or the tap) that woke a blank display, or a palm: not passed to the panel
 static uint64_t s_last_touch_us;
 
 // Pixel shift (see pixel_shift_poll): the framebuffer has FRAMEBUFFER_MARGIN pixels before and
@@ -181,8 +189,14 @@ static uint64_t s_release_us[PANEL_SLOTS];
 // flips the page in page control mode.
 // A finger is gone after TOUCH_RELEASE_US without it in the reports (debounce), or when reports
 // stop for TOUCH_STALE_US.
+// A palm (the GT911's large-touch flag, a contact of PANEL_PALM_SIZE, or PANEL_PALM_CONTACTS
+// contacts at once) cancels the fingers' presses and holds button 1 (PALM_BUTTON), on any page, the
+// display blank or not, until the touch lifts (as a finger on its field: a quick palm is a click, a
+// long one a hold); the rest of that touch presses nothing. Each touch is logged when it ends (its
+// largest contact, most contacts at once, the large-touch flag), to tune the palm detection.
 // ---------------------------------------------------------------------------------------------
 #define FINGERS GT911_LCD_TOUCH_MAX_POINTS
+#define PALM_BUTTON 0 // button 1
 #define DRAG_PX 24
 #define SWIPE_PX 80
 #define PRESS_DELAY_US 80000
@@ -199,6 +213,13 @@ typedef struct {
 } finger_t;
 
 static finger_t s_fingers[FINGERS];
+static bool s_palm_holding; // this touch's palm holds PALM_BUTTON until it lifts
+static struct {             // the current touch, for its log line at the end
+    bool active;
+    int largest_size;
+    int most_contacts;
+    bool large_touch;
+} s_touch;
 
 // Main loop state: the touch controller, when each periodic step is due next, the UI view, a new
 // firmware on trial.
@@ -220,12 +241,16 @@ static uint32_t panel_sn(void);
 static void rs485_release_bus(void);
 static void rs485_init(void);
 static void touch_poll(bsp_touch_interface_t *touch, uint64_t now);
-static bool display_touch_filter(bool touched, uint64_t now);
+static int largest_contact(const bsp_touch_data_t *touch_data);
+static bool swallow_touch(bool touched, bool palm, const bsp_touch_data_t *touch_data, uint64_t now);
+static void note_touch(bool touched, const bsp_touch_data_t *touch_data, uint64_t now);
 static void tap_poll(uint64_t now);
 static void display_poll(uint64_t now);
 static void display_set_blank(bool blank);
 static void backlight_set(uint8_t percent);
 static void pixel_shift_poll(uint64_t now);
+static void hold_for_palm(const bsp_touch_data_t *touch_data, uint64_t now);
+static void release_palm(uint64_t now);
 static void finger_press(finger_t *finger);
 static int fingers_on(int field);
 static float read_temp(void);
@@ -456,9 +481,16 @@ static void rs485_init(void)
 static void touch_poll(bsp_touch_interface_t *touch, uint64_t now)
 {
     bsp_touch_data_t touch_data = {0};
-    bool fresh = now - bsp_gt911_last_report_us() < TOUCH_STALE_US;
-    int point_count = fresh && touch->get_data(&touch_data) ? touch_data.points : 0;
-    if (display_touch_filter(point_count > 0, now)) {
+    if (now - bsp_gt911_last_report_us() < TOUCH_STALE_US) {
+        touch->get_data(&touch_data); // left empty without a touch
+    }
+    int point_count = touch_data.points;
+    bool palm = touch_data.large_touch || largest_contact(&touch_data) >= PANEL_PALM_SIZE ||
+                (PANEL_PALM_CONTACTS > 0 && point_count >= PANEL_PALM_CONTACTS);
+    bool touched = point_count > 0 || palm;
+    bool swallowed = swallow_touch(touched, palm, &touch_data, now);
+    note_touch(touched, &touch_data, now);
+    if (swallowed) {
         return;
     }
     bool seen[FINGERS] = {false};
@@ -546,28 +578,69 @@ static void touch_poll(bsp_touch_interface_t *touch, uint64_t now)
 // A wake is immediate, at full brightness; from blank it takes ~ST7701_SLEEP_US (Sleep Out).
 // ---------------------------------------------------------------------------------------------
 
-// Any finger on the display: restarts the countdown and wakes the display. On a blank display the
-// waking touch is swallowed until all fingers lift (TOUCH_RELEASE_US debounce): the user could not
-// see what they tapped. Returns true while the touch must not reach the panel.
-static bool display_touch_filter(bool touched, uint64_t now)
+static int largest_contact(const bsp_touch_data_t *touch_data)
+{
+    int largest = 0;
+    for (int point = 0; point < touch_data->points; point++) {
+        if (touch_data->coords[point].size > largest) {
+            largest = touch_data->coords[point].size;
+        }
+    }
+    return largest;
+}
+
+// Any touch on the display: restarts the countdown and wakes the display. On a blank display the
+// waking touch is swallowed until all of it lifts (TOUCH_RELEASE_US debounce): the user could not
+// see what they tapped. A palm is swallowed the same way; the first palm in it holds PALM_BUTTON,
+// released with the end of the swallowing. Returns true while the touch must not reach the panel.
+static bool swallow_touch(bool touched, bool palm, const bsp_touch_data_t *touch_data, uint64_t now)
 {
     if (touched) {
         bool woke;
         LOCKED(woke = panel_display_touch(&s_panel, now));
         if (woke && s_display_blank) {
-            s_wake_touch = true;
+            s_swallowing_touch = true;
+        }
+        if (palm && !s_palm_holding) {
+            hold_for_palm(touch_data, now);
+            s_palm_holding = true;
+            s_swallowing_touch = true;
         }
         s_last_touch_us = now;
-    } else if (s_wake_touch && now - s_last_touch_us >= TOUCH_RELEASE_US) {
-        s_wake_touch = false;
+    } else if (s_swallowing_touch && now - s_last_touch_us >= TOUCH_RELEASE_US) {
+        s_swallowing_touch = false;
+        if (s_palm_holding) {
+            s_palm_holding = false;
+            release_palm(now);
+        }
     }
-    return s_wake_touch;
+    return s_swallowing_touch;
+}
+
+// A touch lasts until nothing was seen for TOUCH_RELEASE_US (s_last_touch_us, kept by
+// swallow_touch); logged when it ends.
+static void note_touch(bool touched, const bsp_touch_data_t *touch_data, uint64_t now)
+{
+    if (touched) {
+        int size = largest_contact(touch_data);
+        s_touch.active = true;
+        s_touch.largest_size = size > s_touch.largest_size ? size : s_touch.largest_size;
+        s_touch.most_contacts = touch_data->points > s_touch.most_contacts ? touch_data->points : s_touch.most_contacts;
+        s_touch.large_touch = s_touch.large_touch || touch_data->large_touch;
+    } else if (s_touch.active && now - s_last_touch_us >= TOUCH_RELEASE_US) {
+        LOG_INFO("touch", "touch ended: largest contact %d, %d contacts at most, GT911 large touch %d",
+                 s_touch.largest_size, s_touch.most_contacts, s_touch.large_touch);
+        s_touch.active = false;
+        s_touch.largest_size = 0;
+        s_touch.most_contacts = 0;
+        s_touch.large_touch = false;
+    }
 }
 
 // Knock on the panel (QMI8658 tap engine): same as a touch, it restarts the countdown and wakes the
 // display (the board's stand-in for the real panel's proximity sensor). A tap on the glass of a
 // blank display usually comes with a touch: the tap may be seen first, so it starts the wake-touch
-// swallowing too (display_touch_filter keeps it while a finger stays on, after the ~ST7701_SLEEP_US
+// swallowing too (swallow_touch keeps it while a finger stays on, after the ~ST7701_SLEEP_US
 // unblank).
 static void tap_poll(uint64_t now)
 {
@@ -577,7 +650,7 @@ static void tap_poll(uint64_t now)
     bool woke;
     LOCKED(woke = panel_display_touch(&s_panel, now));
     if (woke && s_display_blank) {
-        s_wake_touch = true;
+        s_swallowing_touch = true;
         s_last_touch_us = now;
     }
     LOG_INFO("tap", "%s", woke ? "display woken" : "tap");
@@ -681,6 +754,37 @@ static void pixel_shift_poll(uint64_t now)
     const int8_t *shift = k_shift_path[path_index];
     path_index = (path_index + 1) % (sizeof k_shift_path / sizeof k_shift_path[0]);
     scanout_set_shift(shift[0], shift[1]);
+}
+
+// The fingers' presses are cancelled (for the CLU an ordinary release) and the fingers forgotten:
+// they press nothing more, not even on the lift.
+static void hold_for_palm(const bsp_touch_data_t *touch_data, uint64_t now)
+{
+    for (int i = 0; i < FINGERS; i++) {
+        finger_t *finger = &s_fingers[i];
+        if (finger->used && finger->pressed) {
+            LOCKED(panel_touch_cancel(&s_panel, finger->field, now));
+            s_release_us[finger->field] = now;
+        }
+        finger->used = false;
+    }
+    LOCKED(panel_button_hold(&s_panel, PALM_BUTTON, true));
+    LOG_INFO("touch", "palm (%d contacts, largest %d, GT911 large touch %d): button %d held", touch_data->points,
+             largest_contact(touch_data), touch_data->large_touch, PALM_BUTTON + 1);
+}
+
+// The field showing PALM_BUTTON fades its glow from now, even if no frame saw it held (a quick palm).
+static void release_palm(uint64_t now)
+{
+    uint32_t saved_interrupts = save_and_disable_interrupts();
+    panel_button_hold(&s_panel, PALM_BUTTON, false);
+    for (int slot = 0; slot < PANEL_SLOTS; slot++) {
+        if (panel_slot_button(&s_panel, slot) == PALM_BUTTON) {
+            s_release_us[slot] = now;
+        }
+    }
+    restore_interrupts(saved_interrupts);
+    LOG_INFO("touch", "palm lifted: button %d released", PALM_BUTTON + 1);
 }
 
 static void finger_press(finger_t *finger)
@@ -820,7 +924,7 @@ static void snapshot(ui_view_t *view, uint64_t now)
     for (int i = 0; i < PANEL_SLOTS; i++) {
         int button = panel_slot_button(panel, i);
         ui_slot_t *slot_view = &view->slot[i];
-        down[i] = panel->slot_down[i];
+        down[i] = panel->slot_down[i] || ((panel->held_buttons >> button) & 1); // a field, or the board (palm)
         slot_view->led = panel_slot_led(panel, i, now);
         slot_view->locate = panel->buttons_led_mode == 1;
         memcpy(labels[i], panel->label[button], sizeof labels[i]);

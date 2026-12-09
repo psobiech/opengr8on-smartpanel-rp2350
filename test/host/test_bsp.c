@@ -171,9 +171,9 @@ static void test_gt911_reports(void)
     gt911_report(0x82, 2, 3, 100, 200, 40, 7, 479, 0, 12);
     check("report: ready bit acknowledged (status cleared)", g_gt911.registers[GT911_EREG_READ_XY] == 0);
     check("report: stamped", bsp_gt911_last_report_us() == 5000);
-    check("report: two points, x / y / pressure / track id",
+    check("report: two points, x / y / size / track id, no large touch",
           touch->get_data(&data) && data.points == 2 && data.coords[0].id == 3 && data.coords[0].x == 100 &&
-              data.coords[0].y == 200 && data.coords[0].pressure == 40 && data.coords[1].id == 7 &&
+              data.coords[0].y == 200 && data.coords[0].size == 40 && data.coords[1].id == 7 &&
               data.coords[1].x == 479 && data.coords[1].y == 0);
 
     int writes_before = g_writes;
@@ -206,6 +206,15 @@ static void test_gt911_reports(void)
     gt911_report(0x80, 0);
     check("0 points: released", !touch->get_data(&data));
     check("no data buffer: false", !touch->get_data(NULL));
+
+    gt911_report(0xc1, 1, 4, 30, 40, 300);
+    check("large touch flag (status bit 6) with a point and its size",
+          touch->get_data(&data) && data.large_touch && data.points == 1 && data.coords[0].size == 300);
+    gt911_report(0xc0, 0);
+    check("large touch flag alone: a touch without points", touch->get_data(&data) && data.large_touch && data.points == 0);
+    gt911_report(0x81, 1, 4, 30, 40, 20);
+    check("no large touch flag", touch->get_data(&data) && !data.large_touch);
+    gt911_report(0x80, 0);
 }
 
 static void test_gt911_rotation(void)
@@ -329,7 +338,7 @@ static fake_device_t *device_at(uint8_t address)
     return NULL;
 }
 
-// A GT911 report (status byte, point_count (track id, x, y, pressure) quadruples) and its IRQ, read.
+// A GT911 report (status byte, point_count (track id, x, y, size) quadruples) and its IRQ, read.
 static void gt911_report(uint8_t status, int point_count, ...)
 {
     va_list points;
@@ -338,11 +347,11 @@ static void gt911_report(uint8_t status, int point_count, ...)
     for (int point = 0; point < point_count; point++) {
         uint8_t *point_registers = g_gt911.registers + GT911_EREG_READ_XY + 1 + 8 * point;
         int track_id = va_arg(points, int), x = va_arg(points, int), y = va_arg(points, int);
-        int pressure = va_arg(points, int);
+        int size = va_arg(points, int);
         point_registers[0] = (uint8_t)track_id;
         point_registers[1] = (uint8_t)x, point_registers[2] = (uint8_t)(x >> 8);
         point_registers[3] = (uint8_t)y, point_registers[4] = (uint8_t)(y >> 8);
-        point_registers[5] = (uint8_t)pressure, point_registers[6] = (uint8_t)(pressure >> 8);
+        point_registers[5] = (uint8_t)size, point_registers[6] = (uint8_t)(size >> 8);
     }
     va_end(points);
     g_gpio_callback(BSP_GT911_INT_PIN, GPIO_IRQ_EDGE_FALL);
