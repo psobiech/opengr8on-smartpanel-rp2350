@@ -31,6 +31,10 @@ na płytce Waveshare RP2350-Touch-LCD-4. Szczegóły konfiguracji, budowania i p
   `Left` / `Right` w CLU. Palec, który zrobił gest, puszcza swój przycisk.
 - **GestureDisplayMode**: gest pokazywany na OLED-zie przez 1 s — tekst ikony gestu z CLU albo
   nazwa kierunku.
+- **Dłoń**: przyłożenie dłoni (duży dotyk: flaga GT911, kontakt ≥ `PANEL_PALM_SIZE` albo
+  co najmniej `PANEL_PALM_CONTACTS` kontakty naraz) puszcza naciśnięcia palców i trzyma przycisk 1
+  aż do zdjęcia dłoni (jak palec na jego polu: krótko — kliknięcie, dłużej — przytrzymanie), na
+  każdej stronie, także przy wygaszonym ekranie; reszta tego dotyku niczego nie naciska.
 - **Czułość dotyku** podniesiona względem fabrycznej (lekkie stuknięcia opuszkiem nie giną).
 
 ## 3. Strony
@@ -151,6 +155,8 @@ Linie w formacie logu ESP-IDF, jak w ESP32 CLU: `<poziom> (<ms od startu>) <tag>
   ostatnie odebrane bajty.
 - Co 30 s surowy odczyt temperatury (`temp: raw`) — do kalibracji.
 - `tfbus:` — adres, DISCOVER, zmiany trybu, etykiety, ikony, nieobsłużone ramki.
+- `touch:` — wykryta dłoń i jej zdjęcie, każdy dotyk po zdjęciu (największy kontakt, najwięcej
+  kontaktów naraz, flaga dużego dotyku GT911) — do strojenia wykrywania dłoni.
 - `tap:` — każde stuknięcie; `icons:` — wczytane ikony i błędy; `scanout:` — wiersze OLED-a
   złożone za późno; `loop:` — najdłuższy krok pętli głównej, gdy ≥ 20 ms; `update:` — aktualizacja
   z karty SD (postęp, przyczyna odrzucenia, zatwierdzenie).
@@ -168,6 +174,8 @@ Linie w formacie logu ESP-IDF, jak w ESP32 CLU: `<poziom> (<ms od startu>) <tag>
 | `PANEL_TAP_WAKE` | `ON` |
 | `PANEL_TAP_PEAK_G2` / `PANEL_TAP_QUIET_G2` | `0.5` / `0.2` |
 | `PANEL_TOUCH_LEVEL` / `PANEL_TOUCH_LEAVE_LEVEL` | `60` / `40` |
+| `PANEL_PALM_SIZE` | `165` |
+| `PANEL_PALM_CONTACTS` | `3` (`0`: wyłączone) |
 | `PANEL_TEMP_OFFSET` (przez `CMAKE_C_FLAGS`) | `-6.8f` |
 
 ### Testy i narzędzia

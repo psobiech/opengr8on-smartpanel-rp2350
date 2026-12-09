@@ -40,11 +40,14 @@ set(PANEL_TAP_PEAK_G2 "0.5" CACHE STRING "Tap: squared acceleration a knock must
 set(PANEL_TAP_QUIET_G2 "0.2" CACHE STRING "Tap: squared acceleration the panel must settle below after the peak, g^2 (below PANEL_TAP_PEAK_G2)")
 set(PANEL_TOUCH_LEVEL "60" CACHE STRING "GT911 touch level (lower = more sensitive; stored in the GT911; the board shipped with 80)")
 set(PANEL_TOUCH_LEAVE_LEVEL "40" CACHE STRING "GT911 leave level (below PANEL_TOUCH_LEVEL; the board shipped with 60)")
+set(PANEL_PALM_SIZE "165" CACHE STRING "Palm: a contact at least this large (GT911 size units; fingertips 19..37, a full thumb 125..170) holds button 1")
+set(PANEL_PALM_CONTACTS "3" CACHE STRING "Palm: this many contacts at once (2..5) hold button 1; 0: off")
 target_compile_definitions(smartpanel PRIVATE PANEL_SN=${PANEL_SN} PANEL_DISPLAY_BRIGHTNESS=${PANEL_DISPLAY_BRIGHTNESS}
                            PANEL_DISPLAY_DIM_BRIGHTNESS=${PANEL_DISPLAY_DIM_BRIGHTNESS}
                            PANEL_DISPLAY_BLANK=$<BOOL:${PANEL_DISPLAY_BLANK}> PANEL_TAP_WAKE=$<BOOL:${PANEL_TAP_WAKE}>
                            PANEL_TAP_PEAK_G2=${PANEL_TAP_PEAK_G2}f PANEL_TAP_QUIET_G2=${PANEL_TAP_QUIET_G2}f
                            PANEL_TOUCH_LEVEL=${PANEL_TOUCH_LEVEL} PANEL_TOUCH_LEAVE_LEVEL=${PANEL_TOUCH_LEAVE_LEVEL}
+                           PANEL_PALM_SIZE=${PANEL_PALM_SIZE} PANEL_PALM_CONTACTS=${PANEL_PALM_CONTACTS}
                            PICO_EMBED_XIP_SETUP=1
                            PICO_CRT0_IMAGE_TYPE_TBYB=1 # a new firmware boots on trial (src/firmware_update.c)
                            PICO_STACK_SIZE=0x1000) # all of SCRATCH_Y: the PNG inflate (puff) needs ~1.5 KB

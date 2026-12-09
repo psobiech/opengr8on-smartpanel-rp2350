@@ -48,6 +48,8 @@ static void copy_str(char *dst, size_t cap, const uint8_t *src, size_t max_lengt
 static void ack(panel_t *panel);
 static void send(panel_t *panel, const uint8_t *frame, size_t frame_length);
 static uint8_t xor8(const uint8_t *bytes, size_t count);
+static void press_button(panel_t *panel, int button);
+static void release_button(panel_t *panel, int button);
 static void set_button_value(panel_t *panel, int button, bool value);
 static void push_change(panel_t *panel, int button, bool value);
 static int pop_change(panel_t *panel);
@@ -628,17 +630,25 @@ void panel_touch(panel_t *panel, int slot, bool down, uint64_t now_us)
     if (down) {
         int button = panel_slot_button(panel, slot);
         panel->slot_button[slot] = (uint8_t)button;
-        request_beep(panel, 2700, 30, 8); // key click (30 ms: 20 ms sounded clipped once the length was exact)
-        if (panel->button_mode[button] == BUTTON_MODE_BISTABLE) { // each press toggles, release keeps it
-            set_button_value(panel, button, !(panel->button_values & (1u << button)));
-        } else if (panel->button_mode[button] == BUTTON_MODE_MONOSTABLE) {
-            set_button_value(panel, button, true);
-        }
+        press_button(panel, button);
     } else {
-        int button = panel->slot_button[slot];
-        if (panel->button_mode[button] == BUTTON_MODE_MONOSTABLE && !button_held(panel, button)) {
-            set_button_value(panel, button, false);
-        }
+        release_button(panel, panel->slot_button[slot]);
+    }
+    panel->version++;
+}
+
+void panel_button_hold(panel_t *panel, int button, bool down)
+{
+    if (button < 0 || button >= PANEL_BUTTONS || ((panel->held_buttons >> button) & 1) == down) {
+        return;
+    }
+    uint16_t button_bit = (uint16_t)(1u << button);
+    if (down) {
+        panel->held_buttons |= button_bit;
+        press_button(panel, button);
+    } else {
+        panel->held_buttons &= (uint16_t)~button_bit;
+        release_button(panel, button);
     }
     panel->version++;
 }
@@ -691,6 +701,24 @@ static void show_gesture(panel_t *panel, panel_gesture_t gesture, uint64_t now_u
 // ---------------------------------------------------------------------------------------------
 // Button Value
 // ---------------------------------------------------------------------------------------------
+static void press_button(panel_t *panel, int button)
+{
+    request_beep(panel, 2700, 30, 8); // key click (30 ms: 20 ms sounded clipped once the length was exact)
+    if (panel->button_mode[button] == BUTTON_MODE_BISTABLE) { // each press toggles, release keeps it
+        set_button_value(panel, button, !(panel->button_values & (1u << button)));
+    } else if (panel->button_mode[button] == BUTTON_MODE_MONOSTABLE) {
+        set_button_value(panel, button, true);
+    }
+}
+
+// A monostable button goes back to 0 unless a pressed field, or the board, still holds it.
+static void release_button(panel_t *panel, int button)
+{
+    if (panel->button_mode[button] == BUTTON_MODE_MONOSTABLE && !button_held(panel, button)) {
+        set_button_value(panel, button, false);
+    }
+}
+
 static void set_button_value(panel_t *panel, int button, bool value)
 {
     uint16_t button_bit = (uint16_t)(1u << button);
@@ -702,9 +730,13 @@ static void set_button_value(panel_t *panel, int button, bool value)
     push_change(panel, button, value);
 }
 
-// True while another pressed field still holds the button (two fingers on one field).
+// True while another pressed field still holds the button (two fingers on one field), or the board
+// holds it (panel_button_hold).
 static bool button_held(const panel_t *panel, int button)
 {
+    if ((panel->held_buttons >> button) & 1) {
+        return true;
+    }
     for (int slot = 0; slot < PANEL_SLOTS; slot++) {
         if (panel->slot_down[slot] && panel->slot_button[slot] == button) {
             return true;

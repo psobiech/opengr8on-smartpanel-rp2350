@@ -53,10 +53,12 @@ static void bsp_gt911_set_rotation(uint16_t rotation)
 static bool bsp_gt911_get_touch_data(bsp_touch_data_t *data)
 {
     
-    if (g_touch_info->data.points == 0 || data == NULL)
+    // opengr8on: the large-touch flag alone (a palm, no points) is a touch too
+    if ((g_touch_info->data.points == 0 && !g_touch_info->data.large_touch) || data == NULL)
         return false;
 
     data->points = g_touch_info->data.points;
+    data->large_touch = g_touch_info->data.large_touch;
     for (int i = 0; i < data->points; i++)
     {
         switch (g_touch_info->rotation)
@@ -78,7 +80,7 @@ static bool bsp_gt911_get_touch_data(bsp_touch_data_t *data)
             data->coords[i].y = g_touch_info->data.coords[i].y;
             break;
         }
-        data->coords[i].pressure = g_touch_info->data.coords[i].pressure;
+        data->coords[i].size = g_touch_info->data.coords[i].size;
         data->coords[i].id = g_touch_info->data.coords[i].id;
     }
     return true;
@@ -122,12 +124,13 @@ void bsp_gt911_read(void)
         return; // keep the last report
     }
     g_touch_info->data.points = n;
+    g_touch_info->data.large_touch = (buffer[0] & 0x40) != 0; // opengr8on: large touch (palm)
     
     for (int i = 0; i < g_touch_info->data.points; i++)
     {
         g_touch_info->data.coords[i].x = ((uint16_t)buffer[(i * 8) + 3] << 8) + buffer[(i * 8) + 2];
         g_touch_info->data.coords[i].y = (((uint16_t)buffer[(i * 8) + 5] << 8) + buffer[(i * 8) + 4]);
-        g_touch_info->data.coords[i].pressure = (((uint16_t)buffer[(i * 8) + 7] << 8) + buffer[(i * 8) + 6]);
+        g_touch_info->data.coords[i].size = (((uint16_t)buffer[(i * 8) + 7] << 8) + buffer[(i * 8) + 6]);
         g_touch_info->data.coords[i].id = buffer[(i * 8) + 1];
     }
 }

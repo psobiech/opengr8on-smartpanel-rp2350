@@ -1,7 +1,7 @@
 // Host tests for the board wiring (src/main.c, included: its functions are static). The Pico SDK,
 // the board drivers (GT911, QMI8658, ST7701), the scan-out and the icon cache are fakes defined
 // below; the panel core (core/panel_core.c) and the UI (src/ui.c) are the real ones. Covered: the
-// touch state machine (tap / hold / drag / swipe / several fingers / debounce / stale reports),
+// touch state machine (tap / hold / drag / swipe / several fingers / debounce / stale reports, palm),
 // display sleep (dimming, blank, wake-touch swallowing, tap wake, pixel shift), the temperature
 // median, the buzzer, RS485 RX / TX turnaround, the log ring, the UI snapshot and the boot + main
 // loop (the SD firmware update is a fake here: test_firmware_update.c).
@@ -10,6 +10,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+static int g_palm_contacts = 3; // PANEL_PALM_CONTACTS, changed by the tests (0: palm by contacts off)
+#define PANEL_PALM_CONTACTS g_palm_contacts
 
 #define main firmware_main // the endless loop itself; the tests call boot() and main_loop_step()
 #include "../../src/main.c"
@@ -91,6 +94,7 @@ static void test_touch_swipe_only_middle(void);
 static void test_touch_several_fingers(void);
 static void test_touch_debounce_and_stale(void);
 static void test_touch_page_control(void);
+static void test_touch_palm(void);
 static void test_display_wake_filter(void);
 static void test_tap_wake(void);
 static void test_display_sleep(void);
@@ -106,6 +110,7 @@ static void check_text(const char *name, const char *actual, const char *expecte
 static void free_framebuffer(void);
 static void reset_touch(void);
 static void touch_report(uint64_t at_us, int point_count, ...);
+static void palm_report(uint64_t at_us, uint16_t size, bool large_touch);
 static void hold(uint8_t track_id, int x, int y, uint64_t from_us, uint64_t to_us);
 static void lift_all(uint64_t from_us, uint64_t to_us);
 static const char *take_changes(void);
@@ -132,6 +137,7 @@ int main(void)
     test_touch_several_fingers();
     test_touch_debounce_and_stale();
     test_touch_page_control();
+    test_touch_palm();
     test_display_wake_filter();
     test_tap_wake();
     test_display_sleep();
@@ -395,10 +401,12 @@ static void test_touch_several_fingers(void)
     check_text("two quadrants: both pressed and released", take_changes(), "0+ 3+ 0- 3- ");
 
     reset_touch();
+    g_palm_contacts = 0; // palm by contacts off
     for (uint64_t at_us = 0; at_us <= 200000; at_us += 10000) { // 5 fingers: the GT911 maximum
         touch_report(at_us, 5, 1, 50, 50, 2, 430, 50, 3, 50, 430, 4, 430, 430, 5, 60, 60);
     }
-    check_text("five fingers: four quadrants pressed", take_changes(), "0+ 1+ 2+ 3+ ");
+    g_palm_contacts = 3;
+    check_text("five fingers: four quadrants pressed (palm by contacts off)", take_changes(), "0+ 1+ 2+ 3+ ");
     s_fingers[4].used = true; // a sixth finger with every slot taken is ignored
     s_fingers[4].track_id = 9;
     touch_report(210000, 1, 7, 240, 20);
@@ -433,6 +441,76 @@ static void test_touch_page_control(void)
     check_text("page 2: top-left is button 4", take_changes(), "4+ 4- ");
 }
 
+// A contact of PANEL_PALM_SIZE (165), PANEL_PALM_CONTACTS (3) contacts at once or the GT911's
+// large-touch flag: the fingers' presses cancelled, button 1 (monostable here) held on any page until
+// the touch lifts, as a finger on its field; the rest of the touch presses nothing, the next one does.
+static void test_touch_palm(void)
+{
+    reset_touch();
+    s_panel.page = 2;
+    hold(1, 100, 100, 0, 90000);
+    check_text("palm: a finger pressed first (page 2, top-left = button 4)", take_changes(), "4+ ");
+    palm_report(100000, 164, false);
+    check("palm: a contact of 164 (a full thumb) is a finger", !s_palm_holding && s_panel.slot_down[0]);
+    touch_report(110000, 3, 1, 100, 100, 2, 400, 100, 3, 400, 400);
+    check_text("palm: three contacts at once, the finger's press cancelled, button 0 held on page 2",
+               take_changes(), "4- 0+ ");
+    check("palm: held, page kept, fingers forgotten",
+          s_palm_holding && s_panel.held_buttons == 1 && s_panel.page == 2 && !s_fingers[0].used &&
+              s_release_us[0] == 110000);
+    palm_report(120000, 300, true);
+    for (uint64_t at_us = 130000; at_us <= 400000; at_us += 10000) {
+        touch_report(at_us, 2, 1, 100, 100, 3, 400, 400);
+    }
+    check_text("palm: held while any of the touch stays, the fingers left press nothing", take_changes(), "");
+    check("palm: the touch is swallowed", s_swallowing_touch && !s_fingers[0].used);
+    lift_all(410000, 430000);
+    check("palm: still held within TOUCH_RELEASE_US of the lift", s_palm_holding && s_panel.button_values == 1);
+    lift_all(440000, 440000);
+    check_text("palm: released after the lift, nothing else pressed", take_changes(), "0- ");
+    check("palm: released, the touch's log state reset",
+          !s_palm_holding && !s_swallowing_touch && s_panel.held_buttons == 0 && !s_touch.active);
+    hold(1, 100, 100, 460000, 600000);
+    lift_all(610000, 700000);
+    check_text("palm: the next touch presses", take_changes(), "4+ 4- ");
+
+    reset_touch();
+    s_panel.display_on = false;
+    s_display_blank = true;
+    palm_report(1000, 0, true);
+    check("palm: the large-touch flag alone, on a blank display: woken, button 0 held",
+          s_panel.display_on && s_palm_holding && s_panel.button_values == 1);
+    s_display_blank = false;
+    palm_report(31000, 0, true);
+    lift_all(41000, 61000);
+    check("palm: the flag counts as a touch (held 30 ms after it)", s_swallowing_touch && s_panel.button_values == 1);
+    lift_all(71000, 71000);
+    check("palm: released 40 ms after the flag", !s_swallowing_touch && !s_palm_holding && s_panel.button_values == 0);
+    check_text("palm: a quick palm is a click", take_changes(), "0+ 0- ");
+
+    reset_touch();
+    touch_report(0, 2, 1, 100, 100, 2, 400, 100);
+    check("palm: two contacts are fingers", !s_palm_holding);
+    palm_report(10000, 165, false);
+    check("palm: one contact of 165 is a palm", s_palm_holding && s_panel.button_values == 1);
+    lift_all(20000, 70000);
+    check_text("palm: one click", take_changes(), "0+ 0- ");
+
+    reset_touch();
+    static ui_view_t view;
+    palm_report(1000000, 200, false);
+    s_panel.page = 2;
+    snapshot(&view, 1005000);
+    check("palm: another page, no field shows button 0, no glow", view.slot[0].glow == 0);
+    s_panel.page = 1;
+    snapshot(&view, 1005000);
+    check("palm: the field showing button 0 glows while held", view.slot[0].glow == 255 && view.slot[1].glow == 0);
+    lift_all(1010000, 1040000);
+    check("palm: the glow fade starts at the release", s_release_us[0] == 1040000);
+    snapshot(&view, 1040000 + GLOW_FADE_US / 2);
+    check("palm: the glow fades after the release", view.slot[0].glow == 128);
+}
+
 static void test_display_wake_filter(void)
 {
     reset_touch();
@@ -447,13 +525,13 @@ static void test_display_wake_filter(void)
     s_panel.display_on = false;
     s_display_blank = true;
     hold(1, 50, 50, 0, 300000);
-    check("blank display: the waking touch is swallowed", s_wake_touch && !s_fingers[0].used);
+    check("blank display: the waking touch is swallowed", s_swallowing_touch && !s_fingers[0].used);
     s_display_blank = false; // unblanked by display_poll meanwhile
     hold(1, 50, 50, 310000, 400000);
     lift_all(410000, 430000);
-    check("blank display: still swallowed within TOUCH_RELEASE_US of the lift", s_wake_touch);
+    check("blank display: still swallowed within TOUCH_RELEASE_US of the lift", s_swallowing_touch);
     lift_all(440000, 460000);
-    check("blank display: released after the lift", !s_wake_touch);
+    check("blank display: released after the lift", !s_swallowing_touch);
     check_text("blank display: no button press", take_changes(), "");
     hold(1, 50, 50, 470000, 700000);
     lift_all(710000, 800000);
@@ -470,15 +548,15 @@ static void test_tap_wake(void)
     g_tap_pending = true;
     tap_poll(g_now_us);
     check("tap on an awake display: countdown restarted, no swallowing",
-          s_panel.display_activity_us == 1000 && !s_wake_touch);
+          s_panel.display_activity_us == 1000 && !s_swallowing_touch);
     s_panel.display_on = false;
     s_display_blank = true;
     g_tap_pending = true;
     tap_poll(2000);
     check("tap on a blank display: woken, the following touch swallowed",
-          s_panel.display_on && s_wake_touch && s_last_touch_us == 2000);
+          s_panel.display_on && s_swallowing_touch && s_last_touch_us == 2000);
     s_display_blank = false;
-    s_wake_touch = false;
+    s_swallowing_touch = false;
 }
 
 static void test_display_sleep(void)
@@ -784,9 +862,11 @@ static void reset_touch(void)
     s_panel.display_activity_us = 0;
     memset(s_fingers, 0, sizeof s_fingers);
     memset(s_release_us, 0, sizeof s_release_us);
-    s_wake_touch = false;
+    s_swallowing_touch = false;
     s_display_blank = false;
     s_last_touch_us = 0;
+    s_palm_holding = false;
+    memset(&s_touch, 0, sizeof s_touch);
 }
 
 // One GT911 report at at_us: point_count (track id, x, y) triples.
@@ -802,6 +882,24 @@ static void touch_report(uint64_t at_us, int point_count, ...)
         g_touch_report.coords[point].y = (uint16_t)va_arg(points, int);
     }
     va_end(points);
+    g_now_us = at_us;
+    g_gt911_report_us = at_us;
+    touch_poll(&g_touch_interface, at_us);
+}
+
+// One GT911 report at at_us: a contact of this size at (100, 100), track id 1, with or without the
+// large-touch flag; a size of 0: no points, only the flag.
+static void palm_report(uint64_t at_us, uint16_t size, bool large_touch)
+{
+    memset(&g_touch_report, 0, sizeof g_touch_report);
+    g_touch_report.large_touch = large_touch;
+    if (size) {
+        g_touch_report.points = 1;
+        g_touch_report.coords[0].id = 1;
+        g_touch_report.coords[0].x = 100;
+        g_touch_report.coords[0].y = 100;
+        g_touch_report.coords[0].size = size;
+    }
     g_now_us = at_us;
     g_gt911_report_us = at_us;
     touch_poll(&g_touch_interface, at_us);
@@ -884,7 +982,7 @@ static void fake_touch_read(void)
 
 static bool fake_touch_get_data(bsp_touch_data_t *data)
 {
-    if (!g_touch_report.points) {
+    if (!g_touch_report.points && !g_touch_report.large_touch) {
         return false;
     }
     *data = g_touch_report;

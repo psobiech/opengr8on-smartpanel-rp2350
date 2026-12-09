@@ -4,11 +4,12 @@
 typedef struct
 {
     uint8_t points; // Number of touch points
+    bool large_touch; // opengr8on: the GT911 saw a large contact (a palm; status bit 6), even with no points
     struct
     {
         uint16_t x;        /*!< X coordinate */
         uint16_t y;        /*!< Y coordinate */
-        uint16_t pressure; /*!< pressure */
+        uint16_t size;     /*!< contact area (the GT911's units): a palm is far larger than a fingertip (opengr8on: was pressure) */
         uint8_t id;        /*!< controller track id: stable while the finger stays down (opengr8on) */
     } coords[5];
 }bsp_touch_data_t;

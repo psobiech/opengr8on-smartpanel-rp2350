@@ -88,6 +88,7 @@ typedef struct {
     // buttons
     bool slot_down[PANEL_SLOTS];
     uint8_t slot_button[PANEL_SLOTS]; // button index held by each pressed slot
+    uint16_t held_buttons;        // bit per button held by the board itself, not through a field (panel_button_hold)
     uint8_t button_mode[PANEL_BUTTONS]; // BUTTON_MODE_*
     uint16_t button_values;       // PANEL_BUTTON Value, bit per button
     char label[PANEL_BUTTONS][17];
@@ -135,6 +136,11 @@ void panel_tick(panel_t *panel, uint64_t now_us);
 
 // Physical touch field (0 top-left, 1 top-right, 2 bottom-left, 3 bottom-right).
 void panel_touch(panel_t *panel, int slot, bool down, uint64_t now_us);
+// Press (down) or release a button wherever it is shown, on any page, as a finger on its field would
+// (the board: a palm on the glass): a monostable button is 1 while held (the CLU derives OnClick /
+// OnHold ... as for a field), a bistable one toggles on the press, a locked one stays. Pressing a
+// held button again does nothing.
+void panel_button_hold(panel_t *panel, int button, bool down);
 // Release a pressed field because the touch turned into a swipe. The CLU derives its events from
 // Value, so for it this is an ordinary release.
 void panel_touch_cancel(panel_t *panel, int slot, uint64_t now_us);

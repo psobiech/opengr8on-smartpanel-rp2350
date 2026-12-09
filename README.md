@@ -203,6 +203,8 @@ wygenerowania potrzeba Pillow i Noto Sans: `python3 tools/gen_font.py > src/font
 | Budzenie stuknięciem | włączone | `cmake -B build -DPANEL_TAP_WAKE=OFF` |
 | Czułość stuknięcia | szczyt `0.5` g², cisza `0.2` g² | `cmake -B build -DPANEL_TAP_PEAK_G2=0.3 -DPANEL_TAP_QUIET_G2=0.1` (cisza < szczyt) |
 | Czułość dotyku (GT911) | dotyk `60`, puszczenie `40` (fabrycznie `80` / `60`: lekkie stuknięcia opuszkiem gubione) | `cmake -B build -DPANEL_TOUCH_LEVEL=50 -DPANEL_TOUCH_LEAVE_LEVEL=30` (niżej = czulej, puszczenie < dotyk; zapisywane w GT911, zostaje po zmianie firmware) |
+| Dłoń: rozmiar kontaktu | `165` | `cmake -B build -DPANEL_PALM_SIZE=150` — kontakt co najmniej tak duży (jednostki GT911) to dłoń (opuszki 19..37, cały kciuk 125..170, dłoń 56..153) |
+| Dłoń: kontakty naraz | `3` | `cmake -B build -DPANEL_PALM_CONTACTS=0` (wyłączone: można nacisnąć naraz tyle pól, ile palców). Dłoń (flaga dużego dotyku GT911, kontakt ≥ rozmiaru wyżej albo tyle kontaktów naraz) trzyma przycisk 1 aż do jej zdjęcia. Wykryta dłoń trafia do logu (`touch: palm ...`), a każdy dotyk po zdjęciu z największym kontaktem, liczbą kontaktów i flagą GT911 (`touch: touch ended ...`) |
 | Korekta temperatury | `-6.8` °C (samonagrzewanie płytki) | `cmake -B build -DCMAKE_C_FLAGS=-DPANEL_TEMP_OFFSET=-5.0f` |
 
 **Uśpienie ekranu** (ochrona LCD przed utrwaleniem obrazu): po `ProximityTimeout` (domyślnie 5 s,
@@ -352,7 +354,7 @@ Test sprawdza na hoście:
 - odporność na szum na magistrali: śmieci, złe sumy kontrolne, ucięte i nieznane ramki, unicast RESET,
 - dotyk → zdarzenia przycisków, diody, PrintText / Draw / Beep, IconA / IconB według stanu,
 - dotyk na płytce (`test_main`): tapnięcie, przytrzymanie, przeciągnięcie, gesty, kilka palców,
-  środek OLED tylko dla gestów, debounce, zawieszony GT911, przełączanie stron,
+  środek OLED tylko dla gestów, debounce, zawieszony GT911, przełączanie stron, dłoń (przycisk 1),
 - uśpienie ekranu: przyciemnianie, wygaszenie (ST7701), połykanie budzącego dotyku, budzenie stuknięciem,
   przesuwanie obrazu; mediana temperatury, buzzer, opóźnienie odpowiedzi RS485, start i pętla główna,
 - skanowanie ekranu (`test_scanout`): adresy tablicy linii w granicach bufora dla każdego przesunięcia,
